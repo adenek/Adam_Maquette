@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useImperativeHandle, useRef, useState } from 'react';
 import { Check, Download, KeyRound, LoaderCircle, Scan, Sparkles, X } from 'lucide-react';
 import { defaultEffort, effortLabels } from '../lib/reasoning.js';
 import './vision.css';
@@ -15,7 +15,7 @@ export async function visionApi(route, body, signal) {
   });
   if (response.status === 404) throw new Error('Restart Decal Studio to load the updated AI server.');
   const result = await response.json();
-  if (!response.ok) throw new Error(result.error || 'Request failed. Please retry.');
+  if (!response.ok) throw Object.assign(new Error(result.error || 'Request failed. Please retry.'), { status: response.status });
   return result;
 }
 
@@ -107,13 +107,17 @@ export function VisionSettings({ settings, onSave, onClose }) {
   </dialog>;
 }
 
-export function VisionRebuild({ item, original, settings, onSettings, disabled, onPreview, onApply }) {
+export function VisionRebuild({ ref, item, original, settings, onSettings, disabled, onPreview, onApply }) {
   const saved = item?.reconstruction?.kind === 'vision' ? item.reconstruction.settings : null;
   const [review, setReview] = useState(saved);
   const [graphicsOnly, setGraphicsOnly] = useState(!saved?.lettering?.trim());
   const [draft, setDraft] = useState(null);
   const [error, setError] = useState('');
   const [job, setJob] = useState('');
+  useImperativeHandle(ref, () => ({
+    working: !!job,
+    review: review && { description: review.description, lettering: graphicsOnly ? '' : review.lettering },
+  }));
   const request = useRef(null);
   useEffect(() => () => request.current?.abort(), []);
   function discard() { setDraft(null); onPreview(null); }

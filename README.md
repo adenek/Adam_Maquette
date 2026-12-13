@@ -2,7 +2,7 @@
 
 Decal Studio lets you select markings from a photo or scan, rebuild them as vector artwork with GPT-6.3 Astra, and print them at a measured size. Selection, measurement, layout and export run locally. Analysis and rebuilding need internet access and an OpenAI API key.
 
-Designed for desktop use with a current version of Chrome or Microsoft Edge on Windows. Use a browser window at least 1000 pixels wide. The picture fills the workspace. **Preparation & decals**, **Print preview**, and **Detail & rebuild** stay on the canvas as floating panels: drag their title bars to move them, or click their arrows to expand or collapse them in place. Panel positions are remembered on this computer. Roll the mouse wheel over the picture to zoom around the cursor (10–1600%). Use the hand tool or hold the middle mouse button to pan.
+Designed for desktop use with a current version of Chrome or Microsoft Edge on Windows. Use a browser window at least 1000 pixels wide. The numbered tabs switch between steps. Tools are docked beside the canvas. Close **Detail & rebuild** for more room and select a decal to reopen it. Roll the mouse wheel over the picture to zoom around the cursor (10–1600%). Use the hand tool or hold the middle mouse button to pan.
 
 ## Start on Windows
 
@@ -30,18 +30,27 @@ Each **Analyse decal** request sends the selected crop from the original picture
 
 ## Prepare a decal sheet
 
-1. Click **Upload image** (or drop an image into the workspace). The crop editor opens first: draw the area to keep, move it, resize its handles, or enter pixel dimensions. Click **Crop & continue**, or **Use full image**. You can also use **Crop picture** for the current image. Cropping keeps the original pixels without resizing. Applying a crop resets measurements and decals; **Restore uncropped picture** in Preparation & decals restores the previous picture and work.
-2. Select the reference tool and draw a rectangle around a feature whose physical width or height you know. Enter that measurement in millimetres and click **Apply measurement**. The whole source image and every extracted decal use that same calibration.
-3. Extract complete markings. Keep letters, disconnected symbols, and dashed lines together; omit printed reference labels that should not become decals. **Auto-detect** creates candidates that are initially excluded from printing. Click a detected rectangle directly on the picture to see its preview, then choose **Add to print**. **Remove from print** keeps the decal available for later; its list checkbox does the same. Manually drawn decals start included. Use **Size & copies** to edit quantities or permanently delete a region.
-4. Select the decal and open **Detail & rebuild**. Follow the review steps below for each decal you want to print. Exclude any unfinished selections before exporting.
-5. Choose paper size and page margin. Decals keep their source positions, with no automatic packing or rotation. Adding or removing one leaves the others in place. **Print X / Print Y** in the selected decal's settings provide manual positions in millimetres. Additional copies repeat at the same position on separate sheets. Out-of-page decals are flagged for manual adjustment.
-6. Export SVG for editing or PDF for printing. Print at **Actual size / 100%**, with **Fit to page disabled**. Check the calibration square on plain paper before using decal film.
+### 1. Crop & real size
 
-The reference establishes physical size; no model-scale conversion is required. Changing the reference measurement updates the decal dimensions.
+Choose **Upload image** or drop an image into the workspace. Drag a crop and choose **Crop & continue**, or choose **Use full image**. Use **Crop picture** to recrop. Cropping resets measurements and selections. **Restore uncropped picture** restores the previous picture and its work.
+
+Draw a rectangle around a known feature or choose **Use whole image as reference**. Enter the actual width or height in millimetres. **Apply measurement & continue** sets the scale for every decal and opens step 2. Changing the measurement updates existing decals.
+
+### 2. Decal creation
+
+Draw around each complete marking, including its letters and dashes. **Auto-detect** suggests regions. Both methods keep the original crop, including its background. Select a decal to review it in **Detail & rebuild**. Manually drawn decals start checked for printing. Detected candidates start unchecked.
+
+Use **Rebuild all decals** to process multiple regions. Check the count and estimated maximum requests before starting. The batch includes unchecked regions by default and skips existing artwork. You can limit it to checked decals or opt to replace existing rebuilds. The app uses saved or currently edited design details when available and accepts automatic analysis for the rest. Each new analysis and rebuild sends a crop to OpenAI and may incur charges. Cancelling keeps completed results. **Undo** reverses the batch. Review the results before printing.
+
+### 3. Print preparation
+
+Check the decals to include and rebuild or uncheck any unfinished selections. Choose paper size, margin and film. Decals keep their source positions without automatic packing or rotation. Select a decal to edit size, **Print X**, **Print Y** and copies. Extra copies repeat at the same position on separate sheets.
+
+Export the current sheet as SVG or all sheets as PDF. Print at **Actual size / 100%**, with **Fit to page disabled**. Check the 10 mm test square on plain paper before using decal film.
 
 ## Rebuild a decal
 
-1. Leave a small margin around the entire marking and choose **Analyse decal**. The app uses the original crop even when the cleaned view is active. There is no need to remove the backing first.
+1. Leave a small margin around the entire marking and choose **Analyse decal**. The app uses the original crop.
 2. Check **Design details** and **Confirm lettering**. Analysis includes small labels beside the artwork. Correct uncertain characters and remove any unwanted labels. Select **No lettering** to omit all text. If no text was detected, type directly in the empty lettering field to add it. Both types of artwork wait for your confirmation.
 3. Choose **Confirm & rebuild**. The model draws graphics, dashes and letter shapes as vector paths. It uses the original lettering as a visual reference without requiring an installed font or local OCR.
 4. Compare the preview against the original. Check small details, especially ambiguous characters, white borders and transparent holes. Edit the review to try again, or choose **Apply rebuild** to use the result. The decal retains its position, size, copies and print inclusion. Save the project to keep applied artwork and the reviewed text.

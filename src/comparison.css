@@ -1,7 +1,7 @@
 /* Linked raster/vector inspection: wheel zoom and pan stay inside these panes. */
-.floating-workspace .detail-preview .comparison-zoom{position:relative;display:grid;grid-template-columns:1fr 1fr;height:190px;overflow:hidden}
+.studio .detail-preview .comparison-zoom{position:relative;display:grid;grid-template-columns:1fr 1fr;height:clamp(170px,25vh,280px);overflow:hidden}
 .comparison-zoom .comparison-cell{position:relative;display:block;padding:0;min-width:0;overflow:hidden}
-.comparison-zoom .comparison-label{position:absolute;left:11px;top:10px;z-index:2;pointer-events:none;background:#fffffff0;border-radius:3px;padding:2px 3px}
+.comparison-zoom .comparison-label{position:absolute;left:11px;top:10px;z-index:2;font-size:9px;color:#51664e;pointer-events:none;background:#fffffff0;border-radius:3px;padding:2px 3px}
 .comparison-zoom .comparison-viewport{position:absolute;inset:30px 9px 28px;overflow:hidden;touch-action:none;user-select:none;cursor:grab}
 .comparison-zoom.is-dragging .comparison-viewport{cursor:grabbing}
 .comparison-zoom .comparison-art{position:absolute;left:50%;top:50%;display:block;max-width:none;max-height:none;object-fit:fill;transform-origin:center;pointer-events:none;user-select:none;filter:none;will-change:transform}
@@ -13,4 +13,4 @@
 .comparison-zoom-controls output{font-size:9px;min-width:34px;text-align:right;font-variant-numeric:tabular-nums}
 .comparison-zoom-controls button{display:flex;align-items:center;justify-content:center;gap:4px;border:0;border-left:1px solid #e3e9db;background:none;color:#668950;font-size:9px;padding:3px 5px 3px 7px;line-height:1}
 .comparison-zoom-controls button:hover:not(:disabled){background:#f1f6e9}
-@media(max-height:760px){.floating-workspace .detail-preview .comparison-zoom{height:160px}.comparison-zoom .comparison-viewport{top:27px}}
+@media(max-height:760px){.studio .detail-preview .comparison-zoom{height:160px}.comparison-zoom .comparison-viewport{top:27px}}

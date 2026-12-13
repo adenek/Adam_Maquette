@@ -24,4 +24,3 @@
 .vision-panel .vision-note{color:#855718}
 .vision-panel [role=alert],.vision-settings [role=alert],.vision-settings .vision-remove{color:#a03928}
 .vision-settings .vision-remove{font-size:12px}
-@media (max-width:1100px){.floating-workspace .app-header .brand small{display:none}}

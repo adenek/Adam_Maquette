@@ -1,0 +1,67 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { planRebuild, rebuildDecals } from '../src/lib/batchRebuild.js';
+
+const saved = { description: 'Small black lettering', lettering: 'A' };
+const items = [
+  { id: 'a', name: 'First', image: 'original-1', quantity: 3, included: false },
+  { id: 'b', name: 'Second', image: 'original-2', included: true },
+  { id: 'c', name: 'Third', image: 'original-3', svg: 'previous', reconstruction: { kind: 'vision', settings: saved } },
+];
+const build = ({ description, lettering }) => ({ svg: '<svg/>', settings: { description, lettering } });
+const noop = () => {};
+
+test('all regions are eligible once, existing artwork is protected until explicitly replaced', () => {
+  assert.deepEqual(planRebuild(items, {}).map(entry => entry.item.id), ['a', 'b']);
+  const plan = planRebuild(items, { onlyIncluded: true, replace: true });
+  assert.deepEqual(plan.map(entry => entry.item.id), ['b', 'c']);
+  assert.deepEqual(plan[1].design, saved);
+});
+
+test('batch uses original crops, honours current lettering edits and keeps saved designs', async () => {
+  const review = { description: 'A stripe', lettering: '' };
+  const plan = planRebuild(items, { replace: true, selectedId: 'b', review });
+  const calls = [];
+  const request = async (stage, body) => {
+    calls.push([stage, body]);
+    return stage === 'inspect' ? { description: 'Automatic', lettering: 'C' } : build(body);
+  };
+  const { results, failures } = await rebuildDecals(plan, request, new AbortController().signal, noop);
+  assert.deepEqual(calls, [
+    ['inspect', { image: 'original-1' }],
+    ['rebuild', { image: 'original-1', confirmed: true, description: 'Automatic', lettering: 'C' }],
+    ['rebuild', { image: 'original-2', confirmed: true, ...review }],
+    ['rebuild', { image: 'original-3', confirmed: true, ...saved }],
+  ]);
+  assert.equal(results.size, 3);
+  assert.deepEqual(results.get('b').reconstruction, { kind: 'vision', settings: review });
+  assert.equal(items[2].svg, 'previous');
+  assert.deepEqual(failures, []);
+});
+
+test('cancellation keeps finished results and stops before sending another crop', async () => {
+  const controller = new AbortController();
+  const calls = [];
+  const request = async (stage, body) => {
+    calls.push(stage);
+    if (body.image === 'original-2') controller.abort();
+    return stage === 'inspect' ? saved : build(body);
+  };
+  const outcome = await rebuildDecals(planRebuild(items, { replace: true }), request, controller.signal, noop);
+  assert.equal(outcome.cancelled, true);
+  assert.deepEqual([...outcome.results.keys()], ['a']);
+  assert.deepEqual(calls, ['inspect', 'rebuild', 'inspect']);
+  assert.deepEqual(outcome.failures, []);
+});
+
+test('individual invalid crops are skipped while a service failure stops the queue', async () => {
+  for (const [status, successCount] of [[422, 1], [502, 0]]) {
+    const request = async (stage, body) => {
+      if (body.image === 'original-1') throw Object.assign(new Error('Failed'), { status });
+      return stage === 'inspect' ? saved : build(body);
+    };
+    const outcome = await rebuildDecals(planRebuild(items, {}), request, new AbortController().signal, noop);
+    assert.deepEqual(outcome.failures, [{ name: 'First', message: 'Failed' }]);
+    assert.equal(outcome.results.size, successCount);
+  }
+});
