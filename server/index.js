@@ -32,6 +32,9 @@ export function createApp(vision = createVision(), update = createUpdater(root),
   app.post('/api/projects', express.json({ limit: MAX_PROJECT_SIZE + 1024 }), async (req, res) => {
     res.json(await projects.save(req.body));
   });
+  app.post('/api/projects/rename', express.json({ limit: '2kb' }), async (req, res) => {
+    res.json(await projects.rename(req.body));
+  });
   app.post('/api/preview/pdf', (req, res, next) => {
     res.set('Cache-Control', 'no-store');
     if (!/^(localhost|127\.0\.0\.1)(:\d+)?$/i.test(req.get('host') || '') ||

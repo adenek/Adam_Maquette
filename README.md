@@ -28,7 +28,11 @@ Choose **Save**, enter a project name and select **Save locally**. Later saves u
 
 Choose **New project** to select a different image. Confirm the crop or use the full image to start with a fresh measurement, decal list and print settings. Cancelling the image picker or crop keeps the current project open.
 
-In the **Open** menu, **Save a copy** creates a separately named project. **Download JSON** makes a portable backup of your current work. Use **Import JSON** to open an existing `.decal.json` file, then choose **Save** to keep a local copy.
+Choose **Save As** beside **Save** to save your current work under a new name. The original stays unchanged and later saves update the new project.
+
+To rename a saved file, choose **Open project** (or **Open**), then **Rename** beside the project. Enter a new name and select **Rename**. Any unsaved edits stay in the editor until you choose **Save**.
+
+In the **Open** menu, **Download JSON** makes a portable backup of your current work. Use **Import JSON** to open an existing `.decal.json` file, then choose **Save** to keep a local copy.
 
 ## Connect to OpenAI
 

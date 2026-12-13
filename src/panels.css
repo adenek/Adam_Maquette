@@ -423,7 +423,7 @@
 .studio .source-overlay .selected-region rect{stroke:#205a42;stroke-width:2;stroke-dasharray:none;fill:#73aa6520}
 .studio .source-overlay .selected-region.excluded-region rect{stroke:#788567;fill:#9ca68f14}
 .studio .source-overlay .extracted-region:hover rect,.studio .source-overlay .excluded-region:hover rect{stroke-width:2;fill:#6c9d651c}
-@media(max-width: 1200px) {
+@media(max-width: 1300px) {
   .studio .header-actions .button { padding-inline: 6px; gap: 4px; font-size: 11px; }
   .studio .step-nav { gap: 8px; }
   .studio .step-nav button { font-size: 12px; padding-inline: 2px; }

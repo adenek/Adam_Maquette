@@ -10,6 +10,12 @@
   color: var(--secondary);
 }
 .image-setup .brand .project-name { color: var(--accent); }
+@media (max-width: 1100px) {
+  .studio .brand .project-name { max-width: 100px; }
+}
+.project-save-actions { display: flex; }
+.project-save-actions .button:first-child { border-radius: 6px 0 0 6px; }
+.project-save-actions .button:last-child { border-radius: 0 6px 6px 0; border-left: none; }
 .project-dialog {
   width: min(490px, 94vw);
   max-height: 90vh;
@@ -32,10 +38,13 @@
 .project-list { border-block: 1px solid var(--line); max-height: 48vh; overflow-y: auto; }
 .project-list p { padding: 15px 0; }
 .project-list button {
-  width: 100%; padding: 13px 10px; background: white; text-align: left;
+  padding: 13px 10px; background: white; text-align: left;
   border: none; color: var(--green); outline-offset: -2px;
 }
-.project-list button + button { border-top: 1px solid var(--line); }
+.project-row { display: flex; }
+.project-row + .project-row { border-top: 1px solid var(--line); }
+.project-row button:first-child { flex: 1; min-width: 0; }
+.project-row button:last-child { gap: 5px; font-size: 12px; }
 .project-list button:hover { background: #f0f5ef; }
 .project-list span { display: grid; gap: 4px; flex: 1; min-width: 0; }
 .project-list strong { overflow-wrap: anywhere; }

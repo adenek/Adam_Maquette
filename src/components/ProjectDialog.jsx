@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ArrowRight, Download, FileImage, FolderOpen, Save, Upload, X } from 'lucide-react';
+import { ArrowRight, Download, FileImage, FolderOpen, Pencil, Save, Upload, X } from 'lucide-react';
 import './projects.css';
 
 export async function projectRequest(query = '', body) {
@@ -15,42 +15,64 @@ export async function projectRequest(query = '', body) {
   return result;
 }
 
-export default function ProjectDialog({ mode, current, source, busy, onClose, onOpen, onSave, onImport, onDownload, onCopy }) {
+export default function ProjectDialog({ mode, current, source, busy, onClose, onOpen, onSave, onRename, onImport, onDownload, onCopy }) {
   const dialog = useRef(null);
   const input = useRef(null);
   const [projects, setProjects] = useState(null);
   const [error, setError] = useState('');
-  const saving = mode === 'save';
-  const [name, setName] = useState(() => (current ? current.name + ' copy' : source?.name.replace(/\.[^.]+$/, '') || 'My decals').slice(0, 80));
+  const [renaming, setRenaming] = useState(null);
+  const [name, setName] = useState(() => current ? current.name.slice(0, 75).trimEnd() + ' copy'
+    : (source?.name.replace(/\.[^.]+$/, '') || 'My decals').slice(0, 80));
+  const naming = mode !== 'open' || !!renaming;
+  const title = renaming ? 'Rename project' : mode === 'saveAs' ? 'Save As' : mode === 'save' ? 'Save project' : 'Open project';
+  const action = renaming ? (busy ? 'Renaming…' : 'Rename') : (busy ? 'Saving…' : 'Save locally');
+  const Icon = renaming ? Pencil : naming ? Save : FolderOpen;
   useEffect(() => {
     dialog.current.showModal();
-    input.current?.select();
-    if (!saving) projectRequest().then(setProjects).catch(error => setError(error.message));
-  }, [saving]);
+    if (mode === 'open') projectRequest().then(setProjects).catch(error => setError(error.message));
+  }, [mode]);
+  useEffect(() => { input.current?.select(); }, [naming]);
+
+  function cancel() {
+    if (!renaming) return onClose();
+    setRenaming(null);
+    setError('');
+  }
 
   async function submit(event) {
     event.preventDefault();
     setError('');
-    try { await onSave({ name: name.trim() }); }
-    catch (error) { setError(error.message); }
+    try {
+      if (renaming) {
+        const renamed = await onRename(renaming, name.trim());
+        setProjects(list => list.map(project => project === renaming ? renamed : project));
+        setRenaming(null);
+      } else {
+        await onSave({ name: name.trim() });
+      }
+    } catch (error) { setError(error.message); }
   }
 
   return <dialog className="project-dialog" ref={dialog} aria-labelledby="project-title"
-    onCancel={event => { event.preventDefault(); if (!busy) onClose(); }}>
+    onCancel={event => { event.preventDefault(); if (!busy) cancel(); }}>
     <header>
-      {saving ? <Save size={21}/> : <FolderOpen size={22}/>}
-      <h2 id="project-title">{saving ? current ? 'Save a copy' : 'Save project' : 'Open project'}</h2>
+      <Icon size={21}/>
+      <h2 id="project-title">{title}</h2>
       <button className="icon-button" disabled={busy} onClick={onClose} aria-label="Close project menu"><X size={19}/></button>
     </header>
-    {saving ? <form onSubmit={submit}>
+    {naming ? <form onSubmit={submit}>
       <label>Project name
         <input ref={input} value={name} onChange={event => setName(event.target.value)} required maxLength={80} disabled={busy}/>
       </label>
-      <p>Saved on this computer. Choose Open project to return to it later.</p>
+      <p>{renaming ? 'Only the file name will change. Unsaved edits stay in the editor.'
+        : current ? 'The original stays unchanged. Future saves will update the new project.'
+        : 'Saved on this computer. Choose Open project to return to it later.'}</p>
       {error && <p role="alert">{error}</p>}
       <footer>
-        <button type="button" className="button outline" onClick={onClose} disabled={busy}>Cancel</button>
-        <button className="button primary" disabled={!name.trim() || busy}><Save size={15}/>{busy ? 'Saving…' : 'Save locally'}</button>
+        <button type="button" className="button outline" onClick={cancel} disabled={busy}>Cancel</button>
+        <button className="button primary" disabled={!name.trim() || name.trim() === renaming?.name || busy}>
+          <Icon size={15}/>{action}
+        </button>
       </footer>
     </form> : <>
       <p>On this computer</p>
@@ -58,11 +80,17 @@ export default function ProjectDialog({ mode, current, source, busy, onClose, on
       {!error && <div className="project-list">
         {!projects ? <p>Loading projects…</p> : !projects.length ?
           <p>No saved projects yet. Choose Save in the toolbar to add one.</p> :
-          projects.map(project => <button key={project.name} disabled={busy} onClick={() => onOpen(project.name)}>
-            <FileImage size={20}/>
-            <span><strong>{project.name}</strong><small>{new Date(project.updatedAt).toLocaleString()}</small></span>
-            {project.name === current?.name && <b>Current</b>}<ArrowRight size={16}/>
-          </button>)}
+          projects.map(project => <div className="project-row" key={project.name}>
+            <button disabled={busy} onClick={() => onOpen(project.name)}>
+              <FileImage size={20}/>
+              <span><strong>{project.name}</strong><small>{new Date(project.updatedAt).toLocaleString()}</small></span>
+              {project.name === current?.name && <b>Current</b>}<ArrowRight size={16}/>
+            </button>
+            <button disabled={busy} aria-label={'Rename ' + project.name}
+              onClick={() => { setRenaming(project); setName(project.name); }}>
+              <Pencil size={14}/>Rename
+            </button>
+          </div>)}
       </div>}
       <footer>
         <button className="button outline" disabled={busy} onClick={onImport}><Upload size={15}/>Import JSON</button>

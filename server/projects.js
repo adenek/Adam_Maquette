@@ -8,6 +8,8 @@ import { InputError } from './processing.js';
 const defaultFolder = join(process.env.LOCALAPPDATA || homedir(), 'Decal Studio', 'Projects');
 const prefix = 'Project - ';
 const suffix = '.decal.json';
+const nameTaken = 'That project name is already in use. Choose another name.';
+const changed = 'This project changed on disk. Use Save As or reopen it before trying again.';
 
 function projectName(value) {
   const name = typeof value === 'string' ? value.trim() : '';
@@ -36,9 +38,9 @@ export function createProjects(folder = defaultFolder) {
   async function save(input) {
     const name = projectName(input?.name);
     const existing = (await list()).find(entry => entry.name.toLowerCase() === name.toLowerCase());
-    if (existing && input.updatedAt == null) throw new InputError('That project name is already in use. Choose another name.', 409);
+    if (existing && input.updatedAt == null) throw new InputError(nameTaken, 409);
     if (existing?.updatedAt !== input.updatedAt || (existing && existing.name !== name)) {
-      throw new InputError('This project changed on disk. Save a copy or reopen it before saving again.', 409);
+      throw new InputError(changed, 409);
     }
     let project;
     try { project = validateProject(input.project); }
@@ -58,8 +60,32 @@ export function createProjects(folder = defaultFolder) {
     return { name, updatedAt: (await stat(file)).mtimeMs };
   }
 
-  // Two browser tabs can save at once. Check the last edit and replace the file together.
+  async function renameProject(input) {
+    const name = projectName(input?.name);
+    const newName = projectName(input?.newName);
+    const projects = await list();
+    const current = projects.find(entry => entry.name === name);
+    if (!current || current.updatedAt !== input.updatedAt) throw new InputError(changed, 409);
+    if (newName === name) return current;
+    if (projects.some(entry => entry !== current && entry.name.toLowerCase() === newName.toLowerCase())) {
+      throw new InputError(nameTaken, 409);
+    }
+    const destination = join(folder, prefix + newName + suffix);
+    try {
+      await rename(join(folder, prefix + name + suffix), destination);
+    } catch {
+      throw new InputError('Could not rename the project. Check the file and folder permissions.', 503);
+    }
+    return { name: newName, updatedAt: (await stat(destination)).mtimeMs };
+  }
+
+  // Serialize name and revision checks with writes across browser tabs.
   let pending = Promise.resolve();
+  function enqueue(operation) {
+    const result = pending.then(operation);
+    pending = result.catch(() => {});
+    return result;
+  }
   return {
     list,
     async open(value) {
@@ -72,10 +98,7 @@ export function createProjects(folder = defaultFolder) {
       try { return { ...entry, project: JSON.parse(data) }; }
       catch { throw new InputError('This project file is damaged. Try importing a backup.'); }
     },
-    save(input) {
-      const result = pending.then(() => save(input));
-      pending = result.catch(() => {});
-      return result;
-    },
+    save: input => enqueue(() => save(input)),
+    rename: input => enqueue(() => renameProject(input)),
   };
 }

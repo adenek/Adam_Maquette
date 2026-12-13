@@ -587,6 +587,16 @@ export default function App() {
       notify(`Saved “${saved.name}” on this computer.` + (queue.active ? ' Save again when processing finishes.' : ''));
     } finally { setBusy(''); }
   }
+  async function renameProject(project, newName) {
+    const active = localProject?.name === project.name;
+    setBusy('Renaming project…');
+    try {
+      // Keep the editor's revision check and unsaved changes when renaming the active file.
+      const renamed = await projectRequest('/rename', { ...(active ? localProject : project), newName });
+      if (active) setLocalProject(renamed);
+      return renamed;
+    } finally { setBusy(''); }
+  }
   function downloadProject() {
     setProjectDialog(null);
     try {
@@ -769,9 +779,13 @@ export default function App() {
         <Button icon={Layers} disabled={!!busy} onClick={() => setComposer(true)}>PDF Composer</Button>
         <Button icon={Plus} className="quiet" disabled={!!busy} onClick={() => fileInput.current.click()} title="Start a new project with an image">New project</Button>
         <Button icon={FolderOpen} className="quiet" disabled={!!busy} onClick={() => setProjectDialog('open')} aria-label="Open project" aria-haspopup="dialog" title="Open project or manage JSON files">{measuring ? 'Open project' : 'Open'}</Button>
-        <Button icon={Save} className="outline" disabled={!source || !!busy} aria-label="Save project"
-          title={localProject ? 'Save changes to ' + localProject.name : 'Save project locally'}
-          onClick={() => localProject ? saveProject(localProject).catch(error => notify(error.message, 'error')) : setProjectDialog('save')}>Save</Button>
+        <div className="project-save-actions">
+          <Button icon={Save} className="outline" disabled={!source || !!busy} aria-label="Save project"
+            title={localProject ? 'Save changes to ' + localProject.name : 'Save project locally'}
+            onClick={() => localProject ? saveProject(localProject).catch(error => notify(error.message, 'error')) : setProjectDialog('save')}>Save</Button>
+          <Button className="outline" disabled={!source || !!busy} aria-haspopup="dialog"
+            title="Save as a new local project" onClick={() => setProjectDialog('saveAs')}>Save As</Button>
+        </div>
         <button className="icon-button" title="Settings" aria-label="Settings" onClick={() => setSettingsOpen(true)}><Settings2 size={19}/></button>
         <button className="icon-button" title="How to use Decal Studio" aria-label="Help" onClick={() => setHelp(true)}><HelpCircle size={19}/></button>
       </nav>
@@ -976,7 +990,7 @@ export default function App() {
     {projectDialog && <ProjectDialog key={projectDialog} mode={projectDialog} current={localProject} source={source} busy={!!busy}
       onClose={() => setProjectDialog(null)} onSave={saveProject} onOpen={name => openProject({ name })}
       onImport={() => { setProjectDialog(null); projectInput.current.click(); }}
-      onDownload={downloadProject} onCopy={() => setProjectDialog('save')}/>}
+      onDownload={downloadProject} onRename={renameProject} onCopy={() => setProjectDialog('saveAs')}/>}
     {pendingCrop && <CropDialog key={pendingCrop.id} image={pendingCrop.image} name={pendingCrop.name} isUploaded={pendingCrop.uploaded} onApply={applyPictureCrop} onCancel={() => setPendingCrop(null)} busy={!!busy}/>}
     {notice && <div className={`toast ${notice.type}`} role="status">{notice.type === 'error' ? <HelpCircle size={18}/> : <Check size={18}/>}<span>{notice.text}</span><button aria-label="Dismiss message" onClick={() => setNotice(null)}><X size={15}/></button></div>}
     {settingsOpen && <VisionSettings settings={vision} onSave={settingsSaved} onClose={() => setSettingsOpen(false)}/>}

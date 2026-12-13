@@ -54,6 +54,39 @@ test('duplicate names, invalid projects and stale saves cannot overwrite a local
   }
 });
 
+test('renaming moves the saved file and subsequent saves update only the new name', async t => {
+  const folder = await temporaryFolder(t);
+  const store = createProjects(folder);
+  const original = await store.save({ name: 'Original', project });
+  const copy = await store.save({ name: 'Copy', project });
+  const renamed = await store.rename({ ...copy, newName: '  Revision 2  ' });
+  assert.equal(renamed.name, 'Revision 2');
+  assert.deepEqual(await store.open(renamed.name), { ...renamed, project: validateProject(project) });
+  await assert.rejects(store.open(copy.name), /no longer available/);
+  await assert.rejects(store.save({ ...copy, project }), /changed on disk/);
+  const recased = await store.rename({ ...renamed, newName: 'revision 2' });
+  await store.save({ ...recased, project: { ...project, paper: 'white' } });
+  assert.equal((await store.open('revision 2')).project.paper, 'white');
+  assert.deepEqual(await store.open(original.name), { ...original, project: validateProject(project) });
+  assert.equal((await readdir(folder)).length, 2);
+});
+
+test('renaming rejects invalid names, stale revisions and collisions with concurrent saves', async t => {
+  const store = createProjects(await temporaryFolder(t));
+  const saved = await store.save({ name: 'First', project });
+  for (const newName of [' ', '../bad', 'x'.repeat(81)]) {
+    await assert.rejects(store.rename({ ...saved, newName }), /project name/);
+  }
+  await assert.rejects(store.rename({ ...saved, updatedAt: 1, newName: 'Second' }), /changed on disk/);
+  const [second] = await Promise.all([
+    store.save({ name: 'Second', project }),
+    assert.rejects(store.rename({ ...saved, newName: 'second' }), /already in use/),
+  ]);
+  for (const entry of [saved, second]) {
+    assert.deepEqual(await store.open(entry.name), { ...entry, project: validateProject(project) });
+  }
+});
+
 test('the project API restricts access and lists only metadata', async t => {
   const projects = createProjects(await temporaryFolder(t));
   const server = createApp(undefined, undefined, projects).listen(0, '127.0.0.1');
@@ -73,4 +106,10 @@ test('the project API restricts access and lists only metadata', async t => {
   assert.deepEqual(await list.json(), [saved]);
   const result = await fetch(url + '?name=' + encodeURIComponent(name), { headers });
   assert.deepEqual(await result.json(), { ...saved, project: validateProject(project) });
+  const body = JSON.stringify({ ...saved, newName: 'Updated' });
+  assert.equal((await fetch(url + '/rename', { method: 'POST', body })).status, 403);
+  const renamed = await fetch(url + '/rename', { method: 'POST', headers, body });
+  assert.equal(renamed.status, 200);
+  assert.deepEqual(await renamed.json(), (await projects.list())[0]);
+  assert.deepEqual((await projects.open('Updated')).project, validateProject(project));
 });
