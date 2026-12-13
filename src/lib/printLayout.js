@@ -1,3 +1,5 @@
+import { packItems } from './geometry.js';
+
 const EPSILON = 1e-8;
 
 function finite(value, label, minimum, positive = false) {
@@ -7,10 +9,41 @@ function finite(value, label, minimum, positive = false) {
   return value;
 }
 
+// Return just the new positions, so packing is a single undoable edit.
+export function packOverflow(layout, page, options = {}) {
+  const overflow = layout.unplaced.map(copy => ({
+    id: copy.id, instanceId: copy.instanceId,
+    width: copy.rotation ? copy.height : copy.width,
+    height: copy.rotation ? copy.width : copy.height,
+  }));
+  const packed = packItems(overflow, {
+    width: page.width, height: page.height - (options.reserveBottom ?? 16),
+  }, { ...options, fixedPlacements: layout.placements });
+  if (packed.pageCount > 100) throw new RangeError('Packing would exceed 100 sheets. Reduce copies or use larger paper.');
+  return packed.placements.slice(layout.placements.length);
+}
+
+export function applyPrintPositions(items, changes) {
+  const positions = new Map(changes.map(({ instanceId, x, y, page, rotation }) => [
+    instanceId, { x, y, page, rotation },
+  ]));
+  return items.map(item => {
+    let updated = item;
+    const quantity = item.quantity ?? 1;
+    for (let i = 0; i < quantity; i++) {
+      const position = positions.get(`${item.id}-${i + 1}`);
+      if (!position) continue;
+      if (quantity === 1) return { ...item, printPosition: position, copyPositions: undefined };
+      if (updated === item) updated = { ...item, copyPositions: [...(item.copyPositions ?? [])] };
+      updated.copyPositions[i] = position;
+    }
+    return updated;
+  });
+}
+
 /**
- * Preserve the picture's calibrated positions on the page. Nothing is packed,
- * rotated, scaled, or moved to accommodate other decals or paper dimensions.
- * Additional copies repeat on separate pages at the same physical position.
+ * Preserve calibrated positions unless the user has placed a decal or copy.
+ * By default, copies repeat on separate pages at the same physical position.
  */
 export function layoutAtSourcePositions(items, page, options = {}) {
   if (!Array.isArray(items)) throw new TypeError('Decals must be an array.');
@@ -38,7 +71,7 @@ export function layoutAtSourcePositions(items, page, options = {}) {
     if (!Number.isSafeInteger(quantity) || quantity < 1 || quantity > 500) {
       throw new RangeError('Decal copies must be a whole number between 1 and 500.');
     }
-    if (quantity > 100) throw new RangeError('Use at most 100 copies of a decal; each copy repeats on a separate page.');
+    if (quantity > 100) throw new RangeError('Use at most 100 copies of a decal.');
     totalCopies += quantity;
     if (totalCopies > 5000) throw new RangeError('Use at most 5,000 total included decal copies.');
     let x = margin + sourceX * mmPerPixel;
@@ -48,7 +81,8 @@ export function layoutAtSourcePositions(items, page, options = {}) {
       y = finite(item.printPosition.y, 'Print y position', 0);
     }
     if (!Number.isFinite(x) || !Number.isFinite(y)) throw new RangeError('The calibrated print position must be finite.');
-    return { id: item.id ?? `item-${index + 1}`, x, y, width, height, quantity };
+    return { id: item.id ?? `item-${index + 1}`, x, y, width, height, quantity,
+      printPosition: item.printPosition, copyPositions: item.copyPositions };
   });
 
   const placements = [];
@@ -56,20 +90,26 @@ export function layoutAtSourcePositions(items, page, options = {}) {
   let pageCount = 0;
   let usedArea = 0;
   for (const item of active) {
-    const fits = item.x >= margin - EPSILON && item.y >= margin - EPSILON
-      && item.x + item.width <= pageWidth - margin + EPSILON
-      && item.y + item.height <= pageHeight - margin - reserveBottom + EPSILON;
     for (let copyIndex = 0; copyIndex < item.quantity; copyIndex++) {
+      const override = item.copyPositions?.[copyIndex];
+      const x = override?.x ?? item.x;
+      const y = override?.y ?? item.y;
+      const rotation = override?.rotation ?? item.printPosition?.rotation ?? 0;
+      const width = rotation ? item.height : item.width;
+      const height = rotation ? item.width : item.height;
+      const sheet = override?.page ?? ((item.printPosition?.page ?? 0) + copyIndex);
+      if (sheet >= 100) throw new RangeError('Use at most 100 sheets. Reduce copies or reset the print position.');
       const instance = {
-        id: item.id, instanceId: `${item.id}-${copyIndex + 1}`, page: copyIndex,
-        x: item.x, y: item.y, width: item.width, height: item.height, rotation: 0,
+        id: item.id, instanceId: `${item.id}-${copyIndex + 1}`, page: sheet, x, y, width, height, rotation,
       };
-      if (fits) placements.push(instance);
-      else unplaced.push({ ...instance, reason: 'Outside the printable page at its current position. Move it manually or use a larger page.' });
-    }
-    if (fits) {
-      pageCount = Math.max(pageCount, item.quantity);
-      usedArea += item.width * item.height * item.quantity;
+      if (x >= margin - EPSILON && y >= margin - EPSILON
+        && x + width <= pageWidth - margin + EPSILON && y + height <= pageHeight - margin - reserveBottom + EPSILON) {
+        placements.push(instance);
+        pageCount = Math.max(pageCount, sheet + 1);
+        usedArea += width * height;
+      } else {
+        unplaced.push({ ...instance, reason: 'Outside the printable page at its current position. Move it manually or use a larger page.' });
+      }
     }
   }
   return {

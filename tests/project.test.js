@@ -175,6 +175,23 @@ test('manual print positions require two finite millimetre coordinates within su
   }
 });
 
+test('projects keep analysis, sheet and orientation for independently placed copies', () => {
+  const raw = project();
+  const item = raw.items[0];
+  item.copyPositions = [null, { x: 10, y: 20, page: 1, rotation: 90 }];
+  item.analysis = { description: 'Lines', lettering: '', uncertainty: '' };
+  const parsed = validateProject(JSON.parse(JSON.stringify(validateProject(raw)))).items[0];
+  assert.deepEqual(parsed.copyPositions, item.copyPositions);
+  assert.deepEqual(parsed.analysis, item.analysis);
+  for (const extra of [{ page: 100 }, { rotation: 45 }, { x: -1 }]) {
+    item.copyPositions[1] = { ...parsed.copyPositions[1], ...extra };
+    assert.throws(() => validateProject(raw), /print position/);
+  }
+  item.copyPositions = [];
+  item.analysis.description = 42;
+  assert.throws(() => validateProject(raw), /analysis/);
+});
+
 test('active or externally linked SVG cannot enter saved projects', () => {
   const dangerous = [
     '<svg><script>alert(1)</script></svg>',

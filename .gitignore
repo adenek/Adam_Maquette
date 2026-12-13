@@ -8,6 +8,7 @@ output/
 
 # Local projects, AI settings and credentials
 *.decal.json
+*.composition.json
 vision.json
 vision.json.*
 .env

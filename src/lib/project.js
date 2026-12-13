@@ -112,6 +112,27 @@ function reconstruction(value, region, svg, label) {
   } };
 }
 
+function analysis(value, label) {
+  const raw = object(value, label);
+  const result = {};
+  for (const field of ['description', 'lettering', 'uncertainty']) {
+    if (typeof raw[field] !== 'string' || raw[field].length > 2000) fail(`${label} has invalid ${field}.`);
+    result[field] = raw[field];
+  }
+  return result;
+}
+
+function printPosition(value, label) {
+  const position = object(value, label);
+  if (position.rotation !== undefined && ![0, 90].includes(position.rotation)) fail(`${label} rotation must be 0 or 90 degrees.`);
+  return {
+    x: number(position.x, NaN, 0, 2000, `${label} x`),
+    y: number(position.y, NaN, 0, 2000, `${label} y`),
+    ...(position.page === undefined ? {} : { page: number(position.page, 0, 0, 99, `${label} sheet`, true) }),
+    ...(position.rotation === undefined ? {} : { rotation: position.rotation }),
+  };
+}
+
 export function validateProject(raw) {
   object(raw, 'File');
   if (raw.version !== 1) fail('choose a version 1 Decal Studio project saved by this app.');
@@ -138,7 +159,10 @@ export function validateProject(raw) {
     const included = boolean(item.included, true, `Decal ${index + 1} print inclusion`);
     if (included) totalCopies += quantity;
     if (totalCopies > 5000) fail('use at most 5,000 total included decal copies.');
-    const printPosition = item.printPosition === undefined ? undefined : object(item.printPosition, `Decal ${index + 1} print position`);
+    const positionLabel = `Decal ${index + 1} print position`;
+    if (item.copyPositions !== undefined && (!Array.isArray(item.copyPositions) || item.copyPositions.length > quantity)) {
+      fail(`${positionLabel} list must not exceed the number of copies.`);
+    }
     const region = box(item.box, `Decal ${index + 1} region`);
     const svg = vector(item.svg, `Decal ${index + 1} vector`);
     const rebuilt = reconstruction(item.reconstruction, region, svg, `Decal ${index + 1}`);
@@ -148,12 +172,13 @@ export function validateProject(raw) {
       image: imageUrl(item.image, true, `Decal ${index + 1} image`),
       svg,
       ...(rebuilt ? { reconstruction: rebuilt } : {}),
+      ...(item.analysis === undefined ? {} : { analysis: analysis(item.analysis, `Decal ${index + 1} analysis`) }),
       scale: positive(item.scale, 1, 10000, `Decal ${index + 1} size multiplier`),
       quantity, included, cleanKey,
-      ...(printPosition === undefined ? {} : { printPosition: {
-        x: number(printPosition.x, NaN, 0, 2000, `Decal ${index + 1} print x`),
-        y: number(printPosition.y, NaN, 0, 2000, `Decal ${index + 1} print y`),
-      } }),
+      ...(item.printPosition === undefined ? {} : { printPosition: printPosition(item.printPosition, positionLabel) }),
+      ...(item.copyPositions === undefined ? {} : {
+        copyPositions: item.copyPositions.map(copy => copy == null ? null : printPosition(copy, positionLabel)),
+      }),
     };
   });
   let calibration = null;

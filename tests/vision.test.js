@@ -15,7 +15,7 @@ import { makePdf } from '../server/processing.js';
 const key = 'dummy-vision-test-key';
 const part = {path:'M100 100 H220 V160 H100 Z',fill:'#dd1212',stroke:'none',width:0,count:4,dx:190,dy:0};
 const icon = { ...part, count:1, path:'M100 450 L500 190 L900 450 Z M400 390 L500 310 L600 390 Z' };
-const mockSettings = {credentials:async()=>({apiKey:key,effort:'medium'})};
+const mockSettings = {credentials:async()=>({apiKey:key,effort:'medium',model:'gpt-6.3-astra'})};
 async function input() {
   const png = await sharp('public/demo-sheet.jpg').extract({left:291,top:256,width:48,height:24}).png().toBuffer();
   return 'data:image/png;base64,'+png.toString('base64');
@@ -27,13 +27,63 @@ test('Windows key persists encrypted across server instances, can be removed and
   t.after(async()=>{ await unlink(file).catch(()=>{}); await rmdir(dir); });
   const first=createSettings(file);
   assert.equal((await first.status()).configured,false);
-  const saved=await first.save({apiKey:key,model:'other'});
-  assert.deepEqual(saved,{configured:true,model:'gpt-6.3-astra',effort:'medium'});
+  const saved=await first.save({apiKey:key});
+  assert.deepEqual(saved,{configured:true,model:'gpt-6.1-terra',effort:'medium'});
   assert.ok(!(await readFile(file,'utf8')).includes(key));
   const next=createSettings(file);
   assert.equal((await next.credentials()).apiKey,key);
   assert.equal((await next.save({removeKey:true})).configured,false);
   await assert.rejects(first.credentials(),/Settings/);
+});
+
+test('model selection persists independently of the key, connection tests and single decal overrides',async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'decal-model-'));
+  const file=join(dir,'vision.json');
+  t.after(async()=>{ await unlink(file).catch(()=>{}); await rmdir(dir); });
+  const open=()=>createSettings(file, async (value,decrypt)=>{
+    assert.ok(decrypt);
+    assert.equal(value,'protected');
+    return key;
+  });
+  assert.equal((await open().status()).model,'gpt-6.1-terra');
+  await writeFile(file,JSON.stringify({model:'gpt-6.3-astra',encrypted:'protected',effort:'low'}));
+  const calls=[];
+  const vision=createVision({settings:open(),fetchImpl:async(url,opt)=>{
+    if(opt.method==='GET'){
+      calls.push(url);
+      assert.equal(opt.body,undefined);
+      return Response.json({id:url.split('/').pop()});
+    }
+    const body=JSON.parse(opt.body);
+    calls.push(body.model);
+    assert.equal(body.reasoning.effort,'low');
+    const data=body.text.format.name==='decal_reading'
+      ? {description:'Dashes',lettering:'',uncertainty:''} : {parts:[part]};
+    return Response.json({output:[{content:[{type:'output_text',text:JSON.stringify(data)}]}]});
+  }});
+  const image=await input();
+  for(const model of ['gpt-6-luna','gpt-6.1-terra','gpt-6.2-sol','gpt-6.3-astra']){
+    const previous=await open().status();
+    await vision.test({model});
+    assert.deepEqual(await open().status(),previous);
+    await open().save({model});
+    assert.deepEqual(await open().status(),{model,configured:true,effort:'low'});
+    const review=await vision.run('inspect',{image});
+    await vision.run('rebuild',{image,confirmed:true,...review});
+    await vision.run('rebuild',{image,confirmed:true,...review,model:previous.model});
+    await vision.run('inspect',{image,model:previous.model});
+    assert.deepEqual(calls.splice(0),['https://api.openai.com/v1/models/'+model,model,model,previous.model,previous.model]);
+    assert.equal((await open().status()).model,model);
+  }
+  for(const model of ['other','__proto__',null,['gpt-6-luna']]){
+    await assert.rejects(open().save({model}),err=>err.status===400);
+    await assert.rejects(vision.test({model}),err=>err.status===400);
+    await assert.rejects(vision.run('inspect',{image,model}),err=>err.status===400);
+  }
+  assert.equal(calls.length,0);
+  const denied=createVision({settings:open(),fetchImpl:async()=>Response.json({},{status:403})});
+  await assert.rejects(denied.test({model:'gpt-6-luna'}),/GPT-6 Luna/);
+  assert.equal((await open().save({removeKey:true})).model,'gpt-6.3-astra');
 });
 
 test('reasoning changes preserve the existing key and reach inspection and rebuild after reload',async t=>{
@@ -90,7 +140,7 @@ test('server uses GPT-6.3 Astra medium for both stages, accepts corrections and 
   assert.equal((await post('rebuild',{image})).status,400);
   assert.equal(calls.length,0);
   assert.deepEqual(await (await post('inspect',{image})).json(),reading);
-  const review={image,confirmed:true,lettering:'A4b',description:'Triangle and dashes',model:'other'};
+  const review={image,confirmed:true,lettering:'A4b',description:'Triangle and dashes'};
   const response=await post('rebuild',review);
   const result=await response.json();
   assert.equal(response.status,200,JSON.stringify(result));

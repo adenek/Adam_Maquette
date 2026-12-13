@@ -11,6 +11,21 @@ const items = [
 const build = ({ description, lettering }) => ({ svg: '<svg/>', settings: { description, lettering } });
 const noop = () => {};
 
+test('analysis only inspects the selected crops and saves reviews for later rebuilding', async () => {
+  const calls = [];
+  const chosen = [items[0], items[2]];
+  const analysis = { ...saved, uncertainty: 'Check the first letter' };
+  const plan = planRebuild(chosen, { replace: true });
+  const outcome = await rebuildDecals(plan, async (stage, body) => {
+    calls.push([stage, body.image]);
+    return analysis;
+  }, new AbortController().signal, noop, true);
+  assert.deepEqual(calls, [['inspect', 'original-1'], ['inspect', 'original-3']]);
+  assert.deepEqual([...outcome.results.keys()], ['a', 'c']);
+  assert.deepEqual(outcome.results.get('c'), { analysis });
+  assert.equal(planRebuild([{ ...items[0], ...outcome.results.get('a') }], {})[0].design, analysis);
+});
+
 test('all regions are eligible once, existing artwork is protected until explicitly replaced', () => {
   assert.deepEqual(planRebuild(items, {}).map(entry => entry.item.id), ['a', 'b']);
   const plan = planRebuild(items, { onlyIncluded: true, replace: true });

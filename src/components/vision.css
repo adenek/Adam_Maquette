@@ -4,10 +4,11 @@
 .vision-heading{display:flex;align-items:center;gap:8px;color:#305d40}
 .vision-heading h2{margin:0;font-size:19px}
 .vision-heading .text-button{margin-left:auto;font-size:11px}
-.vision-model{display:flex;gap:46px;padding:14px 16px;margin:20px 0;background:#f2f6ee;border-radius:8px;color:#596e53;font-size:11px}
-.vision-model strong{display:block;color:#2d4833;margin-top:4px;font-size:14px}
-.vision-model label{flex:1}
-.vision-model select{display:block;width:100%;margin-top:4px;padding:5px 8px;border:1px solid #cbd9c4;border-radius:6px;color:#2d4833;font-family:inherit;font-weight:600;font-size:14px;background:white}
+.vision-model{display:grid;grid-template-columns:3fr 2fr;gap:14px;padding:14px 16px;margin:20px 0 10px;background:#f2f6ee;border-radius:8px;color:#596e53;font-size:12px}
+.vision-model label{min-width:0}
+.vision-model select,.decal-model select{display:block;width:100%;margin-top:4px;padding:6px 8px;border:1px solid #cbd9c4;border-radius:6px;color:#2d4833;font-family:inherit;font-weight:600;font-size:14px;background:white}
+.decal-model{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;margin:12px 0;font-size:12px;color:#51664e}
+.decal-model select{width:auto;flex:1;max-width:100%;margin:0;font-size:12px}
 .vision-field{font-size:12px;font-weight:600;display:grid;gap:6px;min-width:0}
 .vision-field input,.vision-field textarea{font-family:inherit;font-weight:400;font-size:13px;line-height:1.45;width:100%;border:1px solid #cbd9c4;border-radius:6px;padding:9px;color:#183623;resize:vertical;background:#fff}
 .vision-actions label{display:flex;align-items:center;gap:4px;margin-left:auto}

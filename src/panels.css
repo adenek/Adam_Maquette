@@ -251,7 +251,55 @@
 .studio .format-tag { font-size: 10px; background: #fff4d8; color: #805d1a; }
 .studio .format-tag.vector { background: #e4efdf; color: var(--green); }
 
-.studio .print-preview-area { padding: 18px; }
+.studio .print-preview-area { padding: 0; align-items: stretch; }
+.print-hint { color: var(--secondary); font-size: 12px; line-height: 1.4; }
+.studio .print-preview-area .sheet-bottom { padding: 6px 0 15px; margin: 0; }
+.print-stage {
+  position: relative; flex: 1; min-height: 0; overflow: hidden;
+  user-select: none; touch-action: none; cursor: crosshair;
+}
+.print-stage .print-sheet { position: absolute; transform: translate(-50%, -50%); }
+.print-svg [data-copy] { cursor: move; }
+.print-stage .sheet-empty { left: 10%; }
+.packing-options, .multi-actions {
+  display: grid; gap: 10px; padding: 12px; margin-top: 12px;
+  border: 1px solid #d6e2d3; border-radius: 8px; background: #f5f9f2;
+  font-size: 12px; color: var(--green);
+}
+.packing-options p, .fixed-layout-note { line-height: 1.5; margin: 0; color: var(--secondary); }
+.fixed-layout-note { margin-top: 12px; }
+.packing-options > label:not(.number-field), .multi-actions > div { display: flex; align-items: center; gap: 6px; }
+.packing-options input[type=checkbox] { margin: 0; accent-color: var(--green); }
+.multi-actions { margin: 7px 10px; padding: 7px; gap: 5px; font-size: 11px; }
+.multi-actions > div { justify-content: space-between; }
+.multi-actions .text-button { font-size: 10px; }
+.multi-actions .button { font-size: 11px; flex: 1 1 auto; padding: 6px; min-height: 30px; }
+.multi-actions > div { flex-wrap: wrap; }
+.studio .decal-row.selected, .studio .decal-row.excluded.selected { background: #e0efe0; border-left-color: var(--green); }
+.studio .decal-select { user-select: none; }
+.zone-handle { fill: white; stroke: #1c6b56; stroke-width: 1.5; }
+.zone-handle:hover { fill: #bde9ce; }
+.studio .delete-zones { margin-left: auto; color: #974d3e; }
+.studio .delete-zones + .zoom-controls { margin-left: 0; }
+.zone-controls {
+  position: absolute; display: flex; align-items: center; pointer-events: none;
+  background: white; border-radius: 6px; color: var(--green); box-shadow: 0 2px 6px #26372826;
+}
+.zone-controls span {
+  max-width: 86px; padding: 6px; font-size: 12px; font-weight: 600; white-space: nowrap;
+  overflow: hidden; text-overflow: ellipsis;
+}
+.zone-delete {
+  display: grid; place-items: center; padding: 0; pointer-events: auto;
+  width: 26px; height: 26px; background: white; color: #974d3e;
+  border: 1px solid #debcb4; border-radius: 6px;
+}
+.zone-delete:hover, .studio .delete-zones:hover { background: #fff0ec; }
+.studio .editor-panel { container-type: inline-size; }
+@container (max-width: 480px) {
+  .studio .editor-panel .toolbar-hint { display: none; }
+  .studio .editor-panel .canvas-toolbar { padding-inline: 5px; gap: 3px; }
+}
 .studio .print-sheet { max-width: none; max-height: none; border: none; box-shadow: 0 4px 22px #223a2422; }
 .sheet-dimension, .sheet-bottom { font-size: 12px; color: var(--secondary); }
 .sheet-bottom { justify-content: center; gap: 18px; }
@@ -271,6 +319,9 @@
 .print-panel .preview-toggles { justify-content: space-between; gap: 6px; }
 .print-panel .preview-toggles input { width: 13px; height: 13px; }
 .print-panel .export-button span { font-size: 10px; }
+.print-panel .png-export { margin-top: 8px; }
+.print-panel .png-export span { color: var(--secondary); }
+.print-panel .svg-export { font-size: 11px; color: var(--secondary); }
 .studio .busy-indicator { top: 130px; z-index: 29; }
 .studio .toast { z-index: 50; }
 @media (max-width: 1150px) {
@@ -308,3 +359,11 @@
 .studio .source-overlay .selected-region rect{stroke:#205a42;stroke-width:2;stroke-dasharray:none;fill:#73aa6520}
 .studio .source-overlay .selected-region.excluded-region rect{stroke:#788567;fill:#9ca68f14}
 .studio .source-overlay .extracted-region:hover rect,.studio .source-overlay .excluded-region:hover rect{stroke-width:2;fill:#6c9d651c}
+@media(max-width: 1200px) {
+  .studio .header-actions .button { padding-inline: 6px; gap: 4px; font-size: 11px; }
+  .studio .step-nav { gap: 8px; }
+  .studio .step-nav button { font-size: 12px; padding-inline: 2px; }
+  .studio .brand { font-size: 20px; }
+  .studio .header-actions { gap: 3px; }
+  .studio .app-header { padding-inline: 12px; }
+}

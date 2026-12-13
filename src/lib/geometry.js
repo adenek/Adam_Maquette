@@ -123,7 +123,7 @@ function bestFit(pages, item, gap, allowRotation) {
  *
  * @param {Array<{id: string, width: number, height: number, quantity?: number}>} items
  * @param {{width: number, height: number}} pageSize All dimensions are millimetres.
- * @param {{margin?: number, gap?: number, allowRotation?: boolean}} options
+ * @param {{margin?: number, gap?: number, allowRotation?: boolean, fixedPlacements?: Array}} options
  * @returns {{placements: Array, pageCount: number, unplaced: Array, utilization: number}}
  *
  * Placement page indexes are zero-based. Its width and height describe the
@@ -154,7 +154,8 @@ export function packItems(items, pageSize, options = {}) {
     if (quantity > 10000) throw new RangeError('Use at most 10,000 copies of a decal.');
     const id = item.id ?? `item-${itemIndex + 1}`;
     return Array.from({ length: quantity }, (_, copyIndex) => ({
-      id, instanceId: `${id}-${copyIndex + 1}`, width, height, itemIndex, copyIndex,
+      id, instanceId: quantity === 1 && item.instanceId != null ? item.instanceId : `${id}-${copyIndex + 1}`,
+      width, height, itemIndex, copyIndex,
     }));
   });
   instances.sort((a, b) => (
@@ -163,10 +164,22 @@ export function packItems(items, pageSize, options = {}) {
       || a.itemIndex - b.itemIndex || a.copyIndex - b.copyIndex
   ));
 
+  // The trailing gap can extend past the page edge, so a decal can end at the margin.
+  const newPage = () => ({ free: [{ x: 0, y: 0, width: availableWidth + gap, height: availableHeight + gap }] });
   const pages = [];
-  const placements = [];
+  const placements = [...(options.fixedPlacements ?? [])];
   const unplaced = [];
   let usedArea = 0;
+  // Fixed placements are already checked against the margins by the source layout.
+  // Reserve their footprints in the same margin-relative coordinates as bestFit.
+  for (const fixed of placements) {
+    if (!Number.isSafeInteger(fixed.page) || fixed.page < 0 || fixed.page >= 100) throw new RangeError('Choose a sheet between 1 and 100.');
+    while (pages.length <= fixed.page) pages.push(newPage());
+    occupy(pages[fixed.page], {
+      x: fixed.x - margin, y: fixed.y - margin, width: fixed.width + gap, height: fixed.height + gap,
+    });
+    usedArea += fixed.width * fixed.height;
+  }
   for (const item of instances) {
     const fitsNormally = item.width <= availableWidth + EPSILON
       && item.height <= availableHeight + EPSILON;
@@ -181,9 +194,7 @@ export function packItems(items, pageSize, options = {}) {
     }
     let fit = bestFit(pages, item, gap, allowRotation);
     if (!fit) {
-      // The trailing gap lives outside the printable area. This permits a decal
-      // to end exactly at the page margin while keeping a full gap between items.
-      pages.push({ free: [{ x: 0, y: 0, width: availableWidth + gap, height: availableHeight + gap }] });
+      pages.push(newPage());
       fit = bestFit(pages, item, gap, allowRotation);
     }
     occupy(pages[fit.pageIndex], {

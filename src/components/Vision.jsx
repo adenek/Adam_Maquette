@@ -1,10 +1,18 @@
 import React, { useEffect, useImperativeHandle, useRef, useState } from 'react';
 import { Check, Download, KeyRound, LoaderCircle, Scan, Sparkles, X } from 'lucide-react';
 import { defaultEffort, effortLabels } from '../lib/reasoning.js';
+import { defaultModel, modelLabels } from '../lib/visionModels.js';
 import './vision.css';
 
 export function VisionModel({ settings }) {
-  return <>GPT-6.3 Astra · {effortLabels[settings?.effort ?? defaultEffort]}</>;
+  return <>{modelLabels[settings?.model ?? defaultModel]} · {effortLabels[settings?.effort ?? defaultEffort]}</>;
+}
+
+function ModelSelect({ value, onChange, disabled, savedModel }) {
+  return <select value={value} disabled={disabled} onChange={event => onChange(event.target.value)}>
+    {Object.entries(modelLabels).map(([id, name]) =>
+      <option key={id} value={id}>{name}{id === savedModel ? ' (default)' : ''}</option>)}
+  </select>;
 }
 
 export async function visionApi(route, body, signal) {
@@ -22,6 +30,9 @@ export async function visionApi(route, body, signal) {
 export function VisionSettings({ settings, onSave, onClose }) {
   const dialog = useRef(null);
   const [key, setKey] = useState('');
+  const [modelChoice, setModelChoice] = useState(null);
+  const savedModel = settings?.model ?? defaultModel;
+  const model = modelChoice ?? savedModel;
   const [selection, setSelection] = useState(null);
   const savedEffort = settings?.effort ?? defaultEffort;
   const effort = selection ?? savedEffort;
@@ -55,9 +66,9 @@ export function VisionSettings({ settings, onSave, onClose }) {
     try {
       const credentials = key.trim() ? { apiKey: key.trim() } : {};
       const result = action === 'test'
-        ? await visionApi('test', credentials)
-        : await visionApi('settings', action === 'remove' ? { removeKey: true } : { ...credentials, effort });
-      if (action === 'test') setMessage('This key can access GPT-6.3 Astra.');
+        ? await visionApi('test', { ...credentials, model })
+        : await visionApi('settings', action === 'remove' ? { removeKey: true } : { ...credentials, model, effort });
+      if (action === 'test') setMessage(`This key can access ${modelLabels[model]}.`);
       else { setKey(''); onSave(result, action); onClose(); }
     } catch (e) { setError(e.message); }
     finally { setJob(''); }
@@ -68,7 +79,11 @@ export function VisionSettings({ settings, onSave, onClose }) {
     <button className="icon-button vision-close" disabled={locked} onClick={onClose} aria-label="Close settings"><X size={18}/></button>
     <div className="vision-heading"><KeyRound size={20}/><h2 id="vision-title">Settings</h2></div>
     <div className="vision-model">
-      <span>Model<strong>GPT-6.3 Astra</strong></span>
+      <label>Model
+        <ModelSelect value={model} disabled={locked} onChange={value => {
+          setModelChoice(value); setError(''); setMessage(''); setRemove(false);
+        }}/>
+      </label>
       <label>Reasoning
         <select value={effort} disabled={locked} onChange={event => {
           setSelection(event.target.value); setError(''); setRemove(false);
@@ -77,7 +92,7 @@ export function VisionSettings({ settings, onSave, onClose }) {
         </select>
       </label>
     </div>
-    <p>Applies to both analysis and rebuilding. You can change this without re-entering your key.</p>
+    <p>Applies to analysis and rebuilding, including batches. Models are listed from lowest to highest token price.</p>
     <label className="vision-field">OpenAI API key
       <input type="password" value={key} autoComplete="new-password" spellCheck={false} disabled={locked}
         placeholder={configured ? 'Key saved · enter a new key to replace it' : 'Paste your API key'}
@@ -89,7 +104,7 @@ export function VisionSettings({ settings, onSave, onClose }) {
     {error || settings?.error ? <p role="alert">{error || settings.error}</p> : message && <p role="status">{message}</p>}
     <div className="vision-actions">
       <button className="button outline" disabled={locked || (!key.trim() && !configured)} onClick={() => submit('test')}>{job === 'test' ? 'Checking…' : 'Test connection'}</button>
-      <button className="button primary" disabled={locked || (!key.trim() && effort === savedEffort)} onClick={() => submit('save')}>{job === 'save' ? 'Saving…' : 'Save settings'}</button>
+      <button className="button primary" disabled={locked || (!key.trim() && effort === savedEffort && model === savedModel)} onClick={() => submit('save')}>{job === 'save' ? 'Saving…' : 'Save settings'}</button>
     </div>
     <section className="app-update" aria-label="App updates">
       <strong>Decal Studio updates</strong>
@@ -108,7 +123,10 @@ export function VisionSettings({ settings, onSave, onClose }) {
 }
 
 export function VisionRebuild({ ref, item, original, settings, onSettings, disabled, onPreview, onApply }) {
-  const saved = item?.reconstruction?.kind === 'vision' ? item.reconstruction.settings : null;
+  const savedModel = settings?.model ?? defaultModel;
+  const [override, setOverride] = useState(null);
+  const model = override ?? savedModel;
+  const saved = item?.analysis ?? (item?.reconstruction?.kind === 'vision' ? item.reconstruction.settings : null);
   const [review, setReview] = useState(saved);
   const [graphicsOnly, setGraphicsOnly] = useState(!saved?.lettering?.trim());
   const [draft, setDraft] = useState(null);
@@ -133,21 +151,26 @@ export function VisionRebuild({ ref, item, original, settings, onSettings, disab
     try {
       const body = stage === 'inspect' ? { image: original }
         : { image: original, confirmed: true, description: review.description, lettering: graphicsOnly ? '' : review.lettering };
-      const result = await visionApi(stage, body, current.signal);
+      const result = await visionApi(stage, { ...body, model }, current.signal);
       if (current.signal.aborted) return;
       if (stage === 'inspect') { discard(); setReview(result); setGraphicsOnly(!result.lettering.trim()); }
-      else { setDraft(result); onPreview(result.svg); }
+      else { setDraft({ result, model }); onPreview(result.svg); }
     } catch (e) { if (!current.signal.aborted) setError(e.message); }
     finally { if (request.current === current) setJob(''); }
   }
   const locked = disabled || !!job || !original;
   return <div className="vision-panel">
     <div className="vision-heading"><Sparkles size={16}/><strong>Rebuild decal</strong>
-      <button className="text-button" onClick={onSettings}><VisionModel settings={settings}/></button></div>
+      <button className="text-button" onClick={onSettings}>{effortLabels[settings?.effort ?? defaultEffort]} reasoning</button></div>
     {!settings?.configured ? <>
       <p>{settings?.error || 'Add an OpenAI API key to rebuild lettering, graphics and patterns.'}</p>
       <button type="button" className="button primary" onClick={onSettings}><KeyRound size={14}/>Open settings</button>
     </> : !item ? <p>Select a marking on the image to begin.</p> : <>
+      <label className="decal-model">Model for this decal
+        <ModelSelect value={model} savedModel={savedModel} disabled={locked} onChange={value => {
+          setOverride(value === savedModel ? null : value); setError('');
+        }}/>
+      </label>
       {!review && <p>Analyse the original crop, check its details, then rebuild it as transparent vector artwork.</p>}
       {review && <>
         <div className="vision-actions">
@@ -172,9 +195,11 @@ export function VisionRebuild({ ref, item, original, settings, onSettings, disab
         <button className="text-button" onClick={() => request.current?.abort()}>Cancel</button></div> :
         <div className="vision-actions">
           {draft ? <>
+            {draft.model !== model && <button type="button" className="button outline full" disabled={locked}
+              onClick={() => run('rebuild')}>Retry with {modelLabels[model]}</button>}
             <button type="button" className="button outline" onClick={discard}>Discard preview</button>
             <button type="button" className="button primary" disabled={disabled} onClick={() => {
-              onApply({kind:'vision', ...draft}); setDraft(null); setReview(draft.settings);
+              onApply({kind:'vision', ...draft.result}); setDraft(null); setReview(draft.result.settings);
             }}><Check size={14}/>Apply rebuild</button>
           </> : <>
             <button type="button" className={review ? 'button outline' : 'button primary'} disabled={locked}
@@ -183,7 +208,7 @@ export function VisionRebuild({ ref, item, original, settings, onSettings, disab
               onClick={() => run('rebuild')}><Sparkles size={14}/>Confirm &amp; rebuild</button>}
           </>}
         </div>}
-      <p className="vision-disclosure">{draft ? 'Check the preview. Only applied artwork is printed.' : 'Analyse and rebuild each send the selected crop to OpenAI. API charges may apply.'}</p>
+      <p className="vision-disclosure">{draft ? `Preview by ${modelLabels[draft.model]}. Only applied artwork is printed.` : 'Analyse and rebuild each send the selected crop to OpenAI. API charges may apply.'}</p>
     </>}
   </div>;
 }

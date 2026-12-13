@@ -1,6 +1,7 @@
 import sharp from 'sharp';
 import { InputError, decodeImage, validateSvg } from './processing.js';
-import { createSettings, model } from './vision-settings.js';
+import { createSettings } from './vision-settings.js';
+import { modelLabels } from '../src/lib/visionModels.js';
 
 const string = { type: 'string' };
 const number = { type: 'number' };
@@ -90,24 +91,31 @@ async function crop(image) {
   } catch { throw new InputError('The selected crop could not be decoded.'); }
 }
 
-async function request(fetchImpl,apiKey,body,signal) {
+async function request(fetchImpl,{apiKey,model},body,signal) {
+  const label = modelLabels[model];
   const timeout=AbortSignal.timeout(body ? 180000 : 15000);
   const combined=signal ? AbortSignal.any([signal,timeout]) : timeout;
   try {
     const response=await fetchImpl('https://api.openai.com/v1/'+(body ? 'responses' : 'models/'+model),{
       method:body?'POST':'GET', redirect:'error', signal:combined,
       headers:{ Authorization:'Bearer '+apiKey,'Content-Type':'application/json' },
-      body:body ? JSON.stringify(body) : undefined,
+      body:body ? JSON.stringify({ ...body, model }) : undefined,
     });
     if(!response.ok) {
-      const messages={401:'OpenAI rejected the key. Replace it in Settings.',403:'This key lacks permission for GPT-6.3 Astra.',404:'GPT-6.3 Astra is unavailable for this project.',429:'OpenAI limit reached. Check quota and rate limits before retrying.',400:'OpenAI rejected the request. Check model access and the selected crop.'};
+      const messages={
+        401:'OpenAI rejected the key. Replace it in Settings.',
+        403:`This key lacks permission for ${label}.`,
+        404:`${label} is unavailable for this project.`,
+        429:'OpenAI limit reached. Check quota and rate limits before retrying.',
+        400:'OpenAI rejected the request. Check model access and the selected crop.',
+      };
       throw new InputError(messages[response.status] || 'OpenAI could not complete the request. Try again later.',502);
     }
     const result=await response.json();
     if (!body) return {available:result.id===model};
     if(result.status==='incomplete') throw new InputError('Incomplete design. Try a smaller selection or a simpler description.',422);
     const content=result.output?.flatMap(o=>o.content || []).find(c=>c.type==='output_text');
-    if(!content?.text) throw new InputError('No usable response from GPT-6.3 Astra. Check the selection.',422);
+    if(!content?.text) throw new InputError(`No usable response from ${label}. Check the selection.`,422);
     return JSON.parse(content.text);
   } catch(error) {
     if(error instanceof InputError) throw error;
@@ -120,9 +128,9 @@ export function createVision({settings=createSettings(),fetchImpl=fetch}={}) {
   return {
     settings,
     async test(body,signal) {
-      const {apiKey}=await settings.credentials(body);
-      const result=await request(fetchImpl,apiKey,null,signal);
-      requireValid(result.available,'The selected key cannot access GPT-6.3 Astra.');
+      const credentials=await settings.credentials(body);
+      const result=await request(fetchImpl,credentials,null,signal);
+      requireValid(result.available,`The selected key cannot access ${modelLabels[credentials.model]}.`);
       return result;
     },
     async run(stage,payload,signal) {
@@ -131,11 +139,11 @@ export function createVision({settings=createSettings(),fetchImpl=fetch}={}) {
       if(build && (payload?.confirmed!==true || typeof lettering!=='string' || lettering.length>2000 ||
         typeof description!=='string' || description.length>2000)) throw new InputError('Confirm the decal description and lettering before rebuilding.');
       const {width,height,url}=await crop(image);
-      const {apiKey,effort}=await settings.credentials();
+      const credentials=await settings.credentials({ model: payload.model });
       const unit=1000/Math.max(width,height);
       const prompt=build ? `Canvas width ${(width*unit).toFixed(3)}, height ${(height*unit).toFixed(3)}. Confirmed design data: ${JSON.stringify({lettering,description})}` : 'Inspect this decal crop.';
-      const result=await request(fetchImpl,apiKey,{
-        model,reasoning:{effort},store:false,max_output_tokens:build?24000:4000,
+      const result=await request(fetchImpl,credentials,{
+        reasoning:{effort:credentials.effort},store:false,max_output_tokens:build?24000:4000,
         instructions:build?instructions:inspect,
         input:[{role:'user',content:[{type:'input_text',text:prompt},{type:'input_image',image_url:url,detail:'high'}]}],
         text:{format:{type:'json_schema',name:build?'decal_vectors':'decal_reading',strict:true,schema:build?drawing:reading}},

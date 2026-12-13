@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { inflateSync } from 'node:zlib';
 import { sheetSvg } from '../src/lib/export.js';
-import { makePdf } from '../server/processing.js';
+import sharp from 'sharp';
+import { makePdf, makePrintPng } from '../server/processing.js';
 
 const MM_TO_PT = 72 / 25.4;
 
@@ -58,6 +59,27 @@ const placements = [
   { id: 'plain', x: 5, y: 7, width: 20, height: 10, rotation: 0 },
   { id: 'rotated', x: 40, y: 20, width: 4, height: 12, rotation: 90 },
 ];
+
+test('print PNG embeds 600 dpi, transparent background and the rotated artwork at its actual size', async () => {
+  const png = await makePrintPng({ page, svg: sheetSvg(page, placements, items) });
+  const metadata = await sharp(png).metadata();
+  assert.equal(metadata.format, 'png');
+  assert.equal(metadata.width, 2362);
+  assert.equal(metadata.height, 2362);
+  assert.equal(metadata.density, 600);
+  const data = await sharp(png).raw().toBuffer();
+  function pixel(x, y) {
+    const offset = (Math.round(y * 600 / 25.4) * metadata.width + Math.round(x * 600 / 25.4)) * 4;
+    return [...data.subarray(offset, offset + 4)];
+  }
+  assert.deepEqual(pixel(0, 0), [0, 0, 0, 0]);
+  assert.deepEqual(pixel(6, 8), [255, 0, 0, 255]);
+  assert.deepEqual(pixel(43.9, 31.9), [0, 0, 255, 255]);
+  assert.equal(pixel(44.1, 31.9)[3], 0);
+  assert.equal(pixel(43.9, 32.1)[3], 0);
+  await assert.rejects(makePrintPng({ page, svg: '<svg><script/></svg>' }), /active content/);
+  await assert.rejects(makePrintPng({ page: { width: 2000, height: 2000 }, svg: '<svg/>' }), /megapixels/);
+});
 
 test('frontend sheet composition preserves both normal and rotated nested-vector physical dimensions', async () => {
   const svg = sheetSvg(page, placements, items);

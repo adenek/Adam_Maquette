@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { layoutAtSourcePositions } from '../src/lib/printLayout.js';
+import { applyPrintPositions, layoutAtSourcePositions, packOverflow } from '../src/lib/printLayout.js';
 
 const page = { width: 210, height: 297 };
 const options = { margin: 5, mmPerPixel: 0.1, reserveBottom: 16 };
@@ -72,6 +72,40 @@ test('overlapping source regions are preserved and utilization stays a bounded f
   assert.equal(result.utilization, 1);
   assert.ok(result.placements.every(item => item.x === 5 && item.y === 5));
   assert.deepEqual(layoutAtSourcePositions([], page, options), { placements: [], pageCount: 0, unplaced: [], utilization: 0 });
+});
+
+test('packing moves only overflow, respecting gaps, existing positions and the test-square strip', () => {
+  const items = [
+    decal('fixed', 0, 0, { width: 100, height: 271 }),
+    decal('off', 2200, 0, { width: 98, height: 271, quantity: 2 }),
+    decal('oversized', 0, 0, { width: 200, height: 272 }),
+    decal('excluded', 2200, 0, { included: false }),
+  ];
+  const before = layoutAtSourcePositions(items, page, options);
+  const changes = packOverflow(before, page, { ...options, gap: 2 });
+  assert.deepEqual(changes.map(p => [p.instanceId, p.page, p.x, p.y]), [['off-1', 0, 107, 5], ['off-2', 1, 5, 5]]);
+  const updated = applyPrintPositions(items, changes);
+  assert.equal(updated[0], items[0]);
+  assert.equal(items[1].copyPositions, undefined);
+  const after = layoutAtSourcePositions(updated, page, options);
+  assert.deepEqual(after.placements, [...before.placements, ...changes]);
+  assert.deepEqual(after.unplaced.map(p => p.id), ['oversized']);
+  assert.deepEqual(packOverflow(after, page, options), []);
+});
+
+test('rotation and independent copy edits survive re-layout and repacking', () => {
+  const items = [decal('wide', 3000, 0, { width: 230, height: 40, quantity: 2 })];
+  const before = layoutAtSourcePositions(items, page, options);
+  assert.deepEqual(packOverflow(before, page, options), []);
+  const changes = packOverflow(before, page, { ...options, allowRotation: true });
+  assert.ok(changes.every(p => p.rotation === 90 && p.width === 40 && p.height === 230));
+  const packed = applyPrintPositions(items, changes);
+  const moved = applyPrintPositions(packed, [{ ...changes[1], x: 90 }]);
+  const after = layoutAtSourcePositions(moved, page, options);
+  assert.deepEqual(after.placements, [changes[0], { ...changes[1], x: 90 }]);
+  assert.equal(after.pageCount, 1);
+  const shifted = layoutAtSourcePositions(moved, page, { ...options, margin: 6 });
+  assert.deepEqual(packOverflow(shifted, page, { ...options, margin: 6, allowRotation: true }).map(p => p.rotation), [90, 90]);
 });
 
 test('invalid input, copy limits and unusable page margins are rejected before layout', () => {

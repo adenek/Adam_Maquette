@@ -1,6 +1,7 @@
 import { Worker } from 'node:worker_threads';
 import PDFDocument from 'pdfkit';
 import SVGtoPDF from 'svg-to-pdfkit';
+import sharp from 'sharp';
 
 const MM_TO_PT = 72 / 25.4;
 
@@ -86,6 +87,27 @@ function addCalibrationMark(doc, height) {
   doc.restore();
 }
 
+export async function makePrintPng({ page, svg } = {}) {
+  const density = 600;
+  const pixels = mm => Math.round(bounded(mm, NaN, 10, 2000) * density / 25.4);
+  const width = pixels(page?.width);
+  const height = pixels(page?.height);
+  const limitInputPixels = 100_000_000;
+  if (width * height > limitInputPixels) throw new InputError('This sheet exceeds 100 megapixels at 600 dpi. Use PDF or a smaller sheet.', 422);
+  // Render the sheet's millimetre viewBox directly at the target pixel size.
+  // Applying input density to physical SVG units can scale them twice.
+  const source = validateSvg(svg).replace(/<svg\b[^>]*>/i, root =>
+    root.replace(/\s(width|height)\s*=\s*(?:"[^"]*"|'[^']*')/gi, '')
+      .replace('<svg', `<svg width="${width}" height="${height}"`));
+  try {
+    return await sharp(Buffer.from(source), { limitInputPixels })
+      .withMetadata({ density })
+      .png().toBuffer();
+  } catch {
+    throw new InputError('Could not render the sheet as a PNG. Check the artwork and paper size.', 422);
+  }
+}
+
 export async function makePdf(payload = {}) {
   const page = payload.page || {};
   const width = bounded(page.width, NaN, 10, 2000);
@@ -96,6 +118,9 @@ export async function makePdf(payload = {}) {
   if (payload.items?.length > 5000) throw new InputError('A sheet can contain at most 5,000 decals.');
   const doc = new PDFDocument({ size: [width * MM_TO_PT, height * MM_TO_PT], margin: 0, compress: true,
     info: { Title: 'Decal Studio — print at 100%', Creator: 'Decal Studio local app' } });
+  if (svgPages && Array.isArray(payload.regions) && payload.regions.length === svgPages.length) {
+    doc.info.DecalStudioRegions = JSON.stringify(payload.regions);
+  }
   const chunks = [];
   const completed = new Promise((resolve, reject) => {
     doc.on('data', chunk => chunks.push(chunk));

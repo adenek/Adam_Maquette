@@ -2,7 +2,7 @@ import express from 'express';
 import path from 'node:path';
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { InputError, makePdf } from './processing.js';
+import { InputError, makePdf, makePrintPng } from './processing.js';
 import { createVision } from './vision.js';
 import { createUpdater } from './update.js';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -49,6 +49,12 @@ export function createApp(vision = createVision(), update = createUpdater(root))
   for (const stage of ['inspect', 'rebuild']) {
     app.post('/api/vision/' + stage, api((body, signal) => vision.run(stage, body, signal)));
   }
+  app.post('/api/export/png', async (req, res, next) => {
+    try {
+      const png = await makePrintPng(req.body);
+      res.attachment('decal-sheet.png').send(png);
+    } catch (error) { next(error); }
+  });
   app.post('/api/export/pdf', async (req, res, next) => {
     try {
       const pdf = await makePdf(req.body);
