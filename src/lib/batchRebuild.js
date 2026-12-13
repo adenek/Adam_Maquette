@@ -8,28 +8,37 @@ export function planRebuild(items, { replace, onlyIncluded, selectedId, review }
     });
 }
 
+// A changed crop or a newer analysis invalidates a request. Print edits do not.
+export function matchesRequest(original, current) {
+  return current?.id === original.id && current.image === original.image &&
+    current.box === original.box && current.analysis === original.analysis &&
+    current.reconstruction === original.reconstruction && current.svg === original.svg;
+}
+
 export async function rebuildDecals(plan, request, signal, onProgress, analyseOnly = false) {
   const results = new Map();
   const failures = [];
-  for (const { item, design } of plan) {
+  for (const [index, { item, design, controller }] of plan.entries()) {
     if (signal.aborted) break;
-    const progress = stage => onProgress({ stage, name: item.name, completed: results.size + failures.length });
+    const itemSignal = controller ? AbortSignal.any([signal, controller.signal]) : signal;
+    if (itemSignal.aborted) continue;
+    const progress = stage => onProgress({ stage, name: item.name, completed: index });
     try {
       if (!design || analyseOnly) progress('Analysing');
-      const analysis = design && !analyseOnly ? design : await request('inspect', { image: item.image }, signal);
-      if (signal.aborted) break;
+      const analysis = design && !analyseOnly ? design : await request('inspect', { image: item.image }, itemSignal);
+      if (itemSignal.aborted) continue;
       if (analyseOnly) {
         results.set(item.id, { analysis });
         continue;
       }
       const { description, lettering } = analysis;
       progress('Rebuilding');
-      const result = await request('rebuild', { image: item.image, confirmed: true, description, lettering }, signal);
-      if (signal.aborted) break;
+      const result = await request('rebuild', { image: item.image, confirmed: true, description, lettering }, itemSignal);
+      if (itemSignal.aborted) continue;
       if (!result?.svg) throw new Error('No vector returned.');
       results.set(item.id, { svg: result.svg, reconstruction: { kind: 'vision', settings: result.settings }, analysis: undefined });
     } catch (error) {
-      if (signal.aborted) break;
+      if (itemSignal.aborted) continue;
       failures.push({ name: item.name, message: error.message });
       // Skip an unreadable crop, but stop on a service, quota or connection failure.
       if (![400, 413, 422].includes(error.status)) break;

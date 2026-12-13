@@ -48,6 +48,12 @@ In the list, **Shift-click** selects a range and **Ctrl-click** toggles individu
 
 Use **Rebuild all decals** to process multiple regions. Check the count and estimated maximum requests before starting. The batch includes unchecked regions by default and skips existing artwork. You can limit it to checked decals or opt to replace existing rebuilds. The app uses saved or currently edited design details when available and accepts automatic analysis for the rest. Each new analysis and rebuild sends a crop to OpenAI and may incur charges. Cancelling keeps completed results. **Undo** reverses the batch. Review the results before printing.
 
+#### Background processing
+
+You can switch decals, draw new regions, change print settings or use other apps while analysis and rebuilding run. Keep the Decal Studio tab and local server open. Requests run one at a time. The left panel shows progress, queued work and any errors. Selecting another decal leaves the current request running. You can start another request on a different decal to add it to the queue. Batches skip decals already in the queue.
+
+Use **Cancel** or **Cancel batch** in the left panel to stop the active job. To cancel a waiting job, select its decal and use the cancel button in **Detail & rebuild**. A batch applies its completed results together when it finishes or is cancelled. Requests already sent may still be billed. Resizing or deleting a decal discards its pending result. Replacing the source image or opening another project clears the queue. Saved projects contain applied results, so save again after processing finishes.
+
 ### 3. Print preparation
 
 Check the decals to include and rebuild or uncheck any unfinished selections. Choose paper size, margin and film. Decals start at their calibrated positions. Select a decal to edit size, **Print X**, **Print Y** and copies. Extra copies start on separate sheets and can be moved independently.

@@ -13,6 +13,7 @@ import CropDialog from './components/CropDialog.jsx';
 import { wheelZoom, zoomAnchor, anchorScrollAdjustment } from './lib/viewport.js';
 import DecalComparison from './components/DecalComparison.jsx';
 import BatchRebuild from './components/BatchRebuild.jsx';
+import DecalQueue, { useDecalQueue } from './components/DecalQueue.jsx';
 import Workspace from './components/Workspace.jsx';
 
 const PdfComposer = React.lazy(() => import('./components/PdfComposer.jsx'));
@@ -125,6 +126,9 @@ export default function App() {
     return () => clearTimeout(timer);
   }, [notice]);
 
+  const queue = useDecalQueue(items, applyBatch, notify);
+  const pending = queue.pending.get(selectedId);
+
   async function importSource(url, name, project = null) {
     sourceVersion.current++;
     const version = sourceVersion.current;
@@ -149,6 +153,7 @@ export default function App() {
       setReference(project?.calibration?.box || null);
       setKnownSize(String(project?.calibration?.knownMm || 20));
       setAxis(project?.calibration?.axis || 'width');
+      queue.reset();
       setItems(regions);
       setUndoStack([]); setRedoStack([]);
       setSelectedId(project?.items?.[0]?.id || null);
@@ -389,20 +394,15 @@ export default function App() {
     setRedoStack(previous => previous.slice(0, -1));
   }
   function updateItem(id, change) { setItems(previous => previous.map(item => item.id === id ? { ...item, ...change } : item)); }
-  function applyReconstruction({ kind, settings, svg }) {
-    if (!svg || !selected || !itemsRef.current.some(item => item.id === selected.id && item.image === selected.image)) return;
-    rememberEdit();
-    updateItem(selected.id, { svg, reconstruction: { kind, settings }, analysis: undefined });
-    notify('Rebuild applied. Use Undo to restore the previous artwork.');
-  }
   function openBatch(selectedOnly = false) {
     if (!vision?.configured) { setSettingsOpen(true); return; }
-    if (rebuildEditor.current?.working) {
-      setDetailOpen(true);
-      notify('Finish or cancel the current request first.', 'info');
+    const scope = selectedOnly ? items.filter(item => selectedIds.has(item.id)) : items;
+    const available = scope.filter(item => !queue.pending.has(item.id));
+    if (!available.length) {
+      notify('These decals are already processing or queued.', 'info');
       return;
     }
-    setBatch({ items: selectedOnly ? items.filter(item => selectedIds.has(item.id)) : items, selectedOnly, selectedId, review: rebuildEditor.current?.review });
+    setBatch({ items: available, skipped: scope.length - available.length, selectedOnly, selectedId, review: rebuildEditor.current?.review });
   }
   function applyBatch(results) {
     rememberEdit();
@@ -480,7 +480,7 @@ export default function App() {
     try {
       const url = source.url.startsWith('data:') ? source.url : cropImage(image, fullImage).dataUrl;
       download(JSON.stringify({ ...projectSnapshot(), source: { ...source, url } }), 'my-decals.decal.json', 'application/json');
-      notify('Project saved, including your image, measurements and vectors.');
+      notify(queue.active ? 'Saved current artwork. Save again when background processing finishes.' : 'Project saved, including your image, measurements and vectors.');
     } catch (error) { notify(error.message, 'error'); }
   }
   async function openProject(file) {
@@ -603,6 +603,7 @@ export default function App() {
     <Workspace rightPanel={printing ? 'print' : reviewing ? 'detail' : null}>
       <aside id="preparation-tools" className="settings-panel">
         <h2 className="dock-title">{measuring ? <><FileImage/>Image setup</> : creating ? <><Crop/>Create decals</> : <><Layers/>Decals on sheet</>}</h2>
+        <DecalQueue queue={queue}/>
         <div className="settings-scroll" key={step}>
         {measuring ? <>
           <section className="setting-section">
@@ -661,7 +662,8 @@ export default function App() {
               <button className="decal-select" aria-label={`Preview ${item.name}`} aria-pressed={activeIds.has(item.id)} onClick={event => selectListItem(item, event)}>
                 <div className="decal-thumb checker"><img src={item.svg ? svgUrl(item.svg) : item.image} alt=""/></div>
                 <div className="decal-row-info"><strong>{item.name}</strong><span>{mmPerPixel ? `${format(item.width)} × ${format(item.height)} mm` : `${item.box.width} × ${item.box.height} px`}</span></div>
-                <span className={`format-tag ${item.svg ? 'vector' : ''}`}>{item.svg ? 'Rebuilt' : item.analysis ? 'Analysed' : 'To rebuild'}</span>
+                {queue.pending.has(item.id) ? <span className="format-tag processing">{queue.pending.get(item.id) === queue.active ? 'In progress' : 'Queued'}</span> :
+                <span className={`format-tag ${item.svg ? 'vector' : ''}`}>{item.svg ? 'Rebuilt' : item.analysis ? 'Analysed' : 'To rebuild'}</span>}
                 {printing && <b className="quantity-tag">×{item.quantity}</b>}
               </button>
               <input className="print-inclusion" type="checkbox" aria-label={`Include ${item.name} in print`} title="Include in print sheet" checked={item.included !== false} disabled={!!busy} onChange={event => setPrintInclusion(item.id, event.target.checked)}/>
@@ -757,9 +759,9 @@ export default function App() {
           <DecalComparison item={selected}/>
           <div className="detail-selection-actions">{selected ? <><Button icon={selected.included === false ? Plus : X} className={selected.included === false ? 'primary' : 'outline'} disabled={!!busy} onClick={() => setPrintInclusion(selected.id, selected.included === false)}>{selected.included === false ? 'Add to print' : 'Remove from print'}</Button><span>{selected.included === false ? 'Detected only · not printed' : !selected.svg ? 'Selected for print · rebuild required' : `${selected.quantity} ${selected.quantity === 1 ? 'copy' : 'copies'} included in the sheet`}</span></> : <span>Click a detected decal on the picture to preview it.</span>}</div>
           <VisionRebuild ref={rebuildEditor} key={`${sourceVersion.current}-${selectedId}-${rebuildRevision}`}
-            item={selected} original={selected?.image} settings={vision} disabled={!!busy}
+            item={selected} settings={vision} disabled={!!busy} pending={pending} queued={pending !== queue.active}
             onSettings={() => setSettingsOpen(true)}
-            onApply={applyReconstruction}/>
+            onStart={queue.enqueue} onCancel={() => queue.cancel(pending)}/>
       </aside>
 
       {printing && <>
@@ -795,7 +797,7 @@ export default function App() {
     {pendingCrop && <CropDialog key={pendingCrop.id} image={pendingCrop.image} name={pendingCrop.name} isUploaded={pendingCrop.uploaded} onApply={applyPictureCrop} onKeepOriginal={keepFullPicture} onCancel={() => setPendingCrop(null)} busy={!!busy}/>}
     {notice && <div className={`toast ${notice.type}`} role="status">{notice.type === 'error' ? <HelpCircle size={18}/> : <Check size={18}/>}<span>{notice.text}</span><button aria-label="Dismiss message" onClick={() => setNotice(null)}><X size={15}/></button></div>}
     {settingsOpen && <VisionSettings settings={vision} onSave={(data, action) => { setVision(data); notify(action === 'remove' ? 'API key removed.' : 'Settings saved.'); }} onClose={() => setSettingsOpen(false)}/>}
-    {batch && <BatchRebuild {...batch} settings={vision} onApply={applyBatch} onClose={() => setBatch(null)}/>}
+    {batch && <BatchRebuild {...batch} settings={vision} onStart={(plan, analyseOnly) => { queue.enqueue(plan, analyseOnly); setBatch(null); }} onClose={() => setBatch(null)}/>}
     {busy && <div className="busy-indicator" role="status"><LoaderCircle size={17} className="spin"/>{busy}</div>}
     {help && <div className="modal-backdrop" onClick={() => setHelp(false)}>
       <div className="help-modal" role="dialog" aria-modal="true" aria-label="Getting started" onClick={event => event.stopPropagation()}>

@@ -108,41 +108,17 @@ export function VisionSettings({ settings, onSave, onClose }) {
   </dialog>;
 }
 
-export function VisionRebuild({ ref, item, original, settings, onSettings, disabled, onApply }) {
+export function VisionRebuild({ ref, item, settings, onSettings, disabled, pending, queued, onStart, onCancel }) {
   const saved = item?.analysis ?? (item?.reconstruction?.kind === 'vision' ? item.reconstruction.settings : null);
   const [review, setReview] = useState(saved);
   const [graphicsOnly, setGraphicsOnly] = useState(!saved?.lettering?.trim());
-  const [error, setError] = useState('');
-  const [job, setJob] = useState('');
-  useImperativeHandle(ref, () => ({
-    working: !!job,
-    review: review && { description: review.description, lettering: graphicsOnly ? '' : review.lettering },
-  }));
-  const request = useRef(null);
-  useEffect(() => () => request.current?.abort(), []);
+  const design = review && { description: review.description, lettering: graphicsOnly ? '' : review.lettering };
+  useImperativeHandle(ref, () => ({ review: design }));
   function edit(name, value) {
     if (name === 'lettering') setGraphicsOnly(!value.trim());
     setReview(previous => ({ ...previous, [name]: value }));
-    setError('');
   }
-  async function run(stage) {
-    const current = new AbortController();
-    request.current = current;
-    setError(''); setJob(stage);
-    try {
-      const body = stage === 'inspect' ? { image: original }
-        : { image: original, confirmed: true, description: review.description, lettering: graphicsOnly ? '' : review.lettering };
-      const result = await visionApi(stage, body, current.signal);
-      if (current.signal.aborted) return;
-      if (stage === 'inspect') { setReview(result); setGraphicsOnly(!result.lettering.trim()); }
-      else {
-        onApply({ kind: 'vision', ...result });
-        setReview(result.settings);
-      }
-    } catch (e) { if (!current.signal.aborted) setError(e.message); }
-    finally { if (request.current === current) setJob(''); }
-  }
-  const locked = disabled || !!job || !original;
+  const locked = disabled || !!pending || !item?.image;
   return <div className="vision-panel">
     <div className="vision-heading"><Sparkles size={16}/><strong>Rebuild decal</strong>
       <button className="text-button" onClick={onSettings}><VisionModel settings={settings}/></button></div>
@@ -150,12 +126,12 @@ export function VisionRebuild({ ref, item, original, settings, onSettings, disab
       <p>{settings?.error || 'Add an OpenAI API key to rebuild lettering, graphics and patterns.'}</p>
       <button type="button" className="button primary" onClick={onSettings}><KeyRound size={14}/>Open settings</button>
     </> : !item ? <p>Select a marking on the image to begin.</p> : <>
-      {!review && <p>Analyse the original crop, check its details, then rebuild it as transparent vector artwork.</p>}
+      {!review && !pending && <p>Analyse the original crop, check its details, then rebuild it as transparent vector artwork.</p>}
       {review && <>
         <div className="vision-actions">
           <strong>{graphicsOnly ? 'Graphics only' : 'Review the lettering and artwork'}</strong>
           <label><input type="checkbox" checked={graphicsOnly} disabled={locked}
-            onChange={event => { setError(''); setGraphicsOnly(event.target.checked); }}/> No lettering</label>
+            onChange={event => { setGraphicsOnly(event.target.checked); }}/> No lettering</label>
         </div>
         <div className="vision-review">
         <label className="vision-field">Design details
@@ -168,15 +144,14 @@ export function VisionRebuild({ ref, item, original, settings, onSettings, disab
         </div>
       </>}
       {review?.uncertainty && <p className="vision-note">{review.uncertainty}</p>}
-      {error && <p role="alert">{error}</p>}
-      {job ? <div className="vision-actions" role="status"><LoaderCircle className="spin" size={15}/>
-        {job === 'inspect' ? 'Reading the selected crop…' : 'Drawing the vector artwork…'}
-        <button className="text-button" onClick={() => request.current?.abort()}>Cancel</button></div> :
+      {pending ? <div className="vision-actions" role="status"><LoaderCircle className="spin" size={15}/>
+        {queued ? 'Queued' : 'Processing in the background'}
+        <button className="text-button" onClick={onCancel}>{pending.plan.length > 1 ? 'Cancel batch' : 'Cancel'}</button></div> :
         <div className="vision-actions">
             <button type="button" className={review ? 'button outline' : 'button primary'} disabled={locked}
-              onClick={() => run('inspect')}><Scan size={14}/>{review ? 'Analyse again' : 'Analyse decal'}</button>
+              onClick={() => onStart([{ item }], true)}><Scan size={14}/>{review ? 'Analyse again' : 'Analyse decal'}</button>
             {review && <button type="button" className="button primary" disabled={locked || (graphicsOnly ? !review.description.trim() : !review.lettering.trim())}
-              onClick={() => run('rebuild')}><Sparkles size={14}/>Confirm &amp; rebuild</button>}
+              onClick={() => onStart([{ item, design }], false)}><Sparkles size={14}/>Confirm &amp; rebuild</button>}
         </div>}
       <p className="vision-disclosure">Rebuilds apply automatically. Each analysis or rebuild sends the crop to OpenAI and may incur charges.</p>
     </>}

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { planRebuild, rebuildDecals } from '../src/lib/batchRebuild.js';
+import { matchesRequest, planRebuild, rebuildDecals } from '../src/lib/batchRebuild.js';
 
 const saved = { description: 'Small black lettering', lettering: 'A' };
 const items = [
@@ -10,6 +10,34 @@ const items = [
 ];
 const build = ({ description, lettering }) => ({ svg: '<svg/>', settings: { description, lettering } });
 const noop = () => {};
+
+test('background results tolerate print changes but reject deleted, resized or replaced artwork', () => {
+  const original = { ...items[2], box: { x: 1, y: 1, width: 10, height: 20 } };
+  assert.ok(matchesRequest(original, { ...original, included: false, quantity: 3, scale: 2, name: 'Renamed' }));
+  assert.equal(matchesRequest(original, undefined), false);
+  for (const change of [{ id: 'new' }, { box: { ...original.box, x: 2 } }, { image: 'new crop' },
+    { analysis: saved }, { reconstruction: null }, { svg: 'new art' }]) {
+    assert.equal(matchesRequest(original, { ...original, ...change }), false);
+  }
+});
+
+test('removing a queued crop or changing an active crop skips its remaining requests and continues the batch', async () => {
+  const plan = planRebuild(items, { replace: true }).map(entry => ({ ...entry, controller: new AbortController() }));
+  plan[1].controller.abort();
+  const calls = [];
+  const outcome = await rebuildDecals(plan, async (stage, body, signal) => {
+    calls.push([stage, body.image]);
+    if (stage === 'inspect') {
+      plan[0].controller.abort();
+      assert.equal(signal.aborted, true);
+      return saved;
+    }
+    return build(body);
+  }, new AbortController().signal, noop);
+  assert.deepEqual(calls, [['inspect', 'original-1'], ['rebuild', 'original-3']]);
+  assert.deepEqual([...outcome.results.keys()], ['c']);
+  assert.deepEqual(outcome.failures, []);
+});
 
 test('analysis only inspects the selected crops and saves reviews for later rebuilding', async () => {
   const calls = [];
