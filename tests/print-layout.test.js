@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { applyPrintPositions, layoutAtSourcePositions, packOverflow, repackAll, placePaste, appendPrintCopies, removePrintCopies } from '../src/lib/printLayout.js';
+import { applyPrintPositions, layoutAtSourcePositions, packOverflow, repackAll, repackSelection, placePaste, appendPrintCopies, removePrintCopies } from '../src/lib/printLayout.js';
+import { bounds, spacingProblem } from '../src/lib/geometry.js';
 
 const page = { width: 210, height: 297 };
 const options = { margin: 5, mmPerPixel: 0.1, reserveBottom: 16 };
@@ -9,6 +10,43 @@ const decal = (id, x, y, extra = {}) => ({
 });
 
 const settings = { ...page, margin: 5, gap: 2, testSquare: true };
+
+test('packing ten selected copies stays local and respects neighbours, rotation and copy IDs', () => {
+  const positions = Array.from({ length: 10 }, (_, i) => ({
+    x: 50 + (i % 5) * 20, y: 80 + Math.floor(i / 5) * 25, page: 2, rotation: i === 1 ? 90 : 0,
+  }));
+  const items = [decal('a', 0, 0, { quantity: 11, copyPositions: [...positions,
+    { x: 62, y: 80, page: 2, rotation: 0 }] }), decal('b', 450, 750)];
+  const before = layoutAtSourcePositions(items, page, options).placements;
+  const sheet = before.filter(p => p.page === 2);
+  const selected = new Set(sheet.slice(0, 10).map(p => p.instanceId));
+  const changes = repackSelection(sheet, selected, page, { ...options, gap: 2 });
+  assert.equal(changes.length, 10);
+  assert.ok(changes.every(p => p.page === 2 && p.x >= 50 && p.y >= 80 && p.x + p.width <= 140 && p.y + p.height <= 109));
+  assert.equal(changes.find(p => p.instanceId === 'a-2').rotation, 90);
+  const box = bounds(changes);
+  assert.ok(box.width * box.height < 90 * 29);
+  const after = layoutAtSourcePositions(applyPrintPositions(items, changes), page, options);
+  assert.deepEqual(after.placements.slice(10), before.slice(10));
+  assert.equal(spacingProblem(after.placements, 2), '');
+});
+
+test('free placement tolerates conflicts, local repacking grows only as needed and fails atomically', () => {
+  const items = [decal('a', 450, 450), decal('b', 450, 450)];
+  const free = { ...options, gap: 2, freePlacement: true };
+  const layout = layoutAtSourcePositions(items, page, free);
+  assert.equal(layout.error, undefined);
+  assert.match(layout.warning, /overlap/);
+  const selected = new Set(['a-1', 'b-1']);
+  const changes = repackSelection(layout.placements, selected, page, free);
+  assert.equal(spacingProblem(changes, 2), '');
+  assert.ok(changes.every(p => p.x >= 47 && p.y >= 47 && p.x + p.width <= 63 && p.y + p.height <= 57));
+  const before = structuredClone(layout.placements);
+  assert.throws(() => repackSelection(layout.placements, selected, { width: 20, height: 30 }, free), /cannot fit/);
+  assert.deepEqual(layout.placements, before);
+  const outside = layoutAtSourcePositions([decal('x', 0, 2700)], page, free);
+  assert.equal(outside.unplaced.length, 1);
+});
 
 test('pasting a selection preserves spacing and rotation, selects fresh copies and leaves originals in place', () => {
   const items = [decal('a-b', 0, 0, { printPosition: { x: 5, y: 5, rotation: 90 } }), decal('b', 60, 0)];

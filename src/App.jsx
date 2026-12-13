@@ -1,15 +1,17 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ArrowDownToLine, ArrowLeft, ArrowRight, Check, ChevronDown, Crop, Download, FileImage, FolderOpen, HelpCircle, Layers, LoaderCircle, LockKeyhole, Maximize, Plus, Ruler, ScanLine, Settings2, Sparkles, Trash2, X, ZoomIn, ZoomOut, Save, RotateCw, Undo2, Redo2, Hand, MousePointer2 } from 'lucide-react';
-import { calibrate, spacingProblem } from './lib/geometry.js';
+import { calibrate, defaultPacking, spacingProblem } from './lib/geometry.js';
 import PrintPreview from './components/PrintPreview.jsx';
+import PackingControls from './components/PackingControls.jsx';
 import { boxSelection, selectIds } from './lib/selection.js';
 import { updateCropDrag } from './lib/crop.js';
-import { layoutAtSourcePositions, applyPrintPositions, packOverflow, repackAll, placePaste, appendPrintCopies, removePrintCopies } from './lib/printLayout.js';
+import { layoutAtSourcePositions, applyPrintPositions, packOverflow, repackAll, repackSelection, placePaste, appendPrintCopies, removePrintCopies } from './lib/printLayout.js';
 import { loadImage, openImageFile, referenceImage, cropImage, detectRegions } from './lib/image.js';
 import { MAX_REFERENCES } from './lib/references.js';
 import { download, sheetSvg } from './lib/export.js';
 import { decalSvg } from './lib/artwork.js';
-import { validateProject } from './lib/project.js';
+import { MAX_PROJECT_SIZE, validateProject } from './lib/project.js';
+import ProjectDialog, { projectRequest } from './components/ProjectDialog.jsx';
 import { VisionSettings, VisionRebuild, visionApi } from './components/Vision.jsx';
 import CropDialog from './components/CropDialog.jsx';
 import ImageSetup, { ImageDimensions } from './components/ImageSetup.jsx';
@@ -23,9 +25,7 @@ import Workspace from './components/Workspace.jsx';
 
 const PdfComposer = React.lazy(() => import('./components/PdfComposer.jsx'));
 const STEPS = ['Decal creation', 'Print preparation'];
-const DEFAULT_PACK = { margin: 5, gap: 2, allowRotation: true };
 const A4 = { width: 210, height: 297 };
-const MAX_PROJECT_SIZE = 80 * 1024 * 1024;
 const PAGE_SIZES = { a4: A4, letter: { width: 215.9, height: 279.4 }, a5: { width: 148, height: 210 } };
 const uid = () => globalThis.crypto.randomUUID();
 const format = (value, digits = 2) => Number.isFinite(value) ? Number(value.toFixed(digits)).toString() : '—';
@@ -115,7 +115,7 @@ export default function App() {
   const rebuildEditor = useRef(null);
   const [page, setPage] = useState(A4);
   const [pagePreset, setPagePreset] = useState('a4');
-  const [packing, setPacking] = useState(DEFAULT_PACK);
+  const [packing, setPacking] = useState(defaultPacking);
   const [paper, setPaper] = useState('clear');
   const [showGuides, setShowGuides] = useState(true);
   const [testSquare, setTestSquare] = useState(true);
@@ -134,6 +134,9 @@ export default function App() {
   const [detailOpen, setDetailOpen] = useState(false);
   const [pendingCrop, setPendingCrop] = useState(null);
   const [cropUndo, setCropUndo] = useState(null);
+  const [projectDialog, setProjectDialog] = useState(null);
+  const [localProject, setLocalProject] = useState(null);
+  const [baseline, setBaseline] = useState(null);
   const [sourceFitWidth, setSourceFitWidth] = useState(700);
   const fileInput = useRef(null);
   const projectInput = useRef(null);
@@ -158,7 +161,16 @@ export default function App() {
   const queue = useDecalQueue(items, applyBatch, notify);
   const pending = queue.pending.get(selectedId);
 
-  async function importSource(url, name, project = null) {
+  // Compare immutable editor values without serializing the images on every edit.
+  const work = { items, calibration, groupingDistance, page, packing, paper, testSquare,
+    reference: measuring ? reference : null, knownSize: measuring ? knownSize : '', axis: measuring ? axis : 'width' };
+  const dirty = source && (!baseline || Object.keys(work).some(key => work[key] !== baseline[key]));
+  function canSwitchProject() {
+    if (!dirty && !queue.active) return true;
+    return window.confirm('Switch projects? Unsaved edits will be lost and any running decal jobs will stop.');
+  }
+
+  async function importSource(url, name, project = null, { local = null, recrop = false } = {}) {
     sourceVersion.current++;
     const version = sourceVersion.current;
     setBusy('Opening image…');
@@ -166,7 +178,7 @@ export default function App() {
       const nextImage = await loadImage(url);
       if (nextImage.width * nextImage.height > 24_000_000) throw new Error('Please use an image under 24 megapixels.');
       if (project) {
-        const boxes = [...project.items.map(item => item.box), ...(project.calibration ? [project.calibration.box] : [])];
+        const boxes = [...project.items.map(item => item.box), project.calibration?.box, project.setup?.reference].filter(Boolean);
         if (boxes.some(box => box.x + box.width > nextImage.width || box.y + box.height > nextImage.height)) throw new Error('This project contains a region outside its source image.');
       }
       if (version !== sourceVersion.current) return false;
@@ -175,19 +187,27 @@ export default function App() {
       const regions = (project?.items || []).map(({ cleanKey, ...item }) => ({
         ...item, image: cropImage(nextImage, item.box).dataUrl,
       }));
+      resetCanvasInteraction();
+      listAnchor.current = null;
       setImage(nextImage);
       setSource({ url, name, width: nextImage.width, height: nextImage.height });
-      setGroupingDistance(project?.clean.groupingDistance ?? 8);
-      setCalibration(project?.calibration || null);
-      setReference(project?.calibration?.box || null);
-      setKnownSize(String(project?.calibration?.knownMm ?? ''));
-      setAxis(project?.calibration?.axis || 'width');
+      const next = {
+        items: regions, calibration: project?.calibration ?? null, groupingDistance: project?.clean.groupingDistance ?? 8,
+        reference: project?.setup?.reference ?? null, knownSize: String(project?.setup?.knownSize ?? ''), axis: project?.setup?.axis ?? 'width',
+        page: project?.page ?? A4, packing: project?.packing ?? defaultPacking,
+        paper: project?.paper ?? 'clear', testSquare: project?.testSquare ?? true,
+      };
+      setGroupingDistance(next.groupingDistance);
+      setCalibration(next.calibration);
+      setReference(next.reference);
+      setKnownSize(next.knownSize);
+      setAxis(next.axis);
       queue.reset();
       setItems(regions);
       setUndoStack([]); setRedoStack([]);
       setSelectedId(project?.items?.[0]?.id || null);
       setStep(1);
-      setAdjusting(false);
+      setAdjusting(!!project?.setup && !!next.calibration);
       setSetupTool('reference');
       setDecalTool(regions.length ? 'select' : 'extract');
       setPrintSelection([]);
@@ -195,14 +215,19 @@ export default function App() {
       pendingZoomAnchor.current = null;
       setPageIndex(0);
       setDetailOpen(!!project?.calibration && !!regions.length);
-      if (project) {
-        const savedPage = project.page || A4;
-        setPage(savedPage);
-        const preset = Object.keys(PAGE_SIZES).find(key => PAGE_SIZES[key].width === savedPage.width && PAGE_SIZES[key].height === savedPage.height);
+      if (!recrop || project) {
+        setPage(next.page);
+        const preset = Object.keys(PAGE_SIZES).find(key => PAGE_SIZES[key].width === next.page.width && PAGE_SIZES[key].height === next.page.height);
         setPagePreset(preset || 'custom');
-        setPacking(project.packing || DEFAULT_PACK); setPaper(project.paper || 'clear');
-        setTestSquare(project.testSquare ?? true);
+        setPacking(next.packing); setPaper(next.paper);
+        setTestSquare(next.testSquare);
       }
+      if (!recrop) {
+        setLocalProject(local);
+        setCropUndo(null);
+        setShowGuides(true);
+      }
+      setBaseline(recrop ? null : next);
       return true;
     } catch (error) { notify(error.message, 'error'); return false; }
     finally { if (version === sourceVersion.current) setBusy(''); }
@@ -232,6 +257,7 @@ export default function App() {
   }, [printableItems, mmPerPixel, page, packing, reserve]);
   useEffect(() => setPageIndex(index => Math.min(index, Math.max(0, layout.pageCount - 1))), [layout.pageCount]);
   const placements = layout.placements.filter(item => item.page === pageIndex);
+  const selectedCopies = new Set(printSelection);
   const printIds = new Set(printSelection.map(instance => instance.slice(0, instance.lastIndexOf('-'))));
   const activeCopy = printSelection.at(-1);
   const printSelected = physicalItems.find(item => item.id === activeCopy?.slice(0, activeCopy.lastIndexOf('-')));
@@ -409,15 +435,15 @@ export default function App() {
     finally { setBusy(''); }
   }
   function editSnapshot() {
-    return { items: itemsRef.current, autoRepack: !!packing.autoRepack };
+    return { items: itemsRef.current, autoRepack: !!packing.autoRepack, freePlacement: !!packing.freePlacement };
   }
   function rememberEdit() {
     const snapshot = editSnapshot();
     setUndoStack(previous => [...previous.slice(-19), snapshot]);
     setRedoStack([]);
   }
-  function restoreItems({ items: snapshot, autoRepack }) {
-    setPacking(previous => ({ ...previous, autoRepack }));
+  function restoreItems({ items: snapshot, autoRepack, freePlacement }) {
+    setPacking(previous => ({ ...previous, autoRepack, freePlacement }));
     setNotice(null);
     setPrintSelection([]);
     setRebuildRevision(value => value + 1);
@@ -517,11 +543,13 @@ export default function App() {
   }
   function projectSnapshot() {
     // Keep the version 1 grouping setting readable by older versions of the app.
-    return { version: 1, source, clean: { removeBackground: false, groupingDistance }, calibration, items: positionedItems(), page, packing, paper, testSquare };
+    const setup = measuring ? { reference, knownSize: knownSize === '' ? '' : Number(knownSize), axis } : undefined;
+    return { version: 1, source, clean: { removeBackground: false, groupingDistance }, calibration, setup, items: positionedItems(), page, packing, paper, testSquare };
   }
   async function applyPictureCrop(box) {
     if (!pendingCrop || busy) return;
     const pending = pendingCrop;
+    if (pending.uploaded && !canSwitchProject()) return;
     if (box.width === pending.image.width && box.height === pending.image.height) {
       if (pending.uploaded) await keepFullPicture();
       return;
@@ -530,8 +558,9 @@ export default function App() {
     try {
       const cropped = cropImage(pending.image, box);
       setPendingCrop(null);
-      if (!await importSource(cropped.dataUrl, pending.name)) return;
+      if (!await importSource(cropped.dataUrl, pending.name, null, { recrop: !pending.uploaded })) return;
       setCropUndo(previous);
+      setBaseline(null);
     } catch (error) { notify(error.message, 'error'); }
   }
   async function keepFullPicture() {
@@ -541,27 +570,44 @@ export default function App() {
   async function restorePicture() {
     if (!cropUndo || busy) return;
     const previous = cropUndo;
-    if (!await importSource(previous.url, previous.name, previous.project)) return;
+    if (!await importSource(previous.url, previous.name, previous.project, { recrop: true })) return;
     setCropUndo(null); notify('Restored the picture and its previous measurements and decals.');
   }
-  function saveProject() {
+  function portableProject() {
+    const url = source.url.startsWith('data:') ? source.url : cropImage(image, fullImage).dataUrl;
+    return { ...projectSnapshot(), source: { ...source, url } };
+  }
+  async function saveProject(target) {
+    setBusy('Saving project…');
     try {
-      const url = source.url.startsWith('data:') ? source.url : cropImage(image, fullImage).dataUrl;
-      const file = new Blob([JSON.stringify({ ...projectSnapshot(), source: { ...source, url } })], { type: 'application/json' });
+      const saved = await projectRequest('', { ...target, project: portableProject() });
+      setLocalProject(saved);
+      setBaseline(work);
+      setProjectDialog(null);
+      notify(`Saved “${saved.name}” on this computer.` + (queue.active ? ' Save again when processing finishes.' : ''));
+    } finally { setBusy(''); }
+  }
+  function downloadProject() {
+    setProjectDialog(null);
+    try {
+      const file = new Blob([JSON.stringify(portableProject())], { type: 'application/json' });
       if (file.size > MAX_PROJECT_SIZE) throw new Error('This project exceeds 80 MB. Reduce the image size or remove some references before saving.');
-      download(file, 'my-decals.decal.json');
-      notify(queue.active ? 'Saved current artwork. Save again when background processing finishes.' : 'Project saved, including images, measurements and vectors.');
+      download(file, (localProject?.name || 'my-decals') + '.decal.json');
     } catch (error) { notify(error.message, 'error'); }
   }
-  async function openProject(file) {
-    if (!file) return;
+  async function openProject({ name, file }) {
+    if ((!name && !file) || !canSwitchProject()) return;
+    setProjectDialog(null);
+    setBusy('Opening project…');
     try {
-      if (file.size > MAX_PROJECT_SIZE) throw new Error('Choose a project smaller than 80 MB.');
-      const project = validateProject(JSON.parse(await file.text()));
-      if (!await importSource(project.source.url, project.source.name, project)) return;
-      setCropUndo(null);
-      notify('Project opened.');
+      if (file?.size > MAX_PROJECT_SIZE) throw new Error('Choose a project smaller than 80 MB.');
+      const saved = file ? null : await projectRequest('?name=' + encodeURIComponent(name));
+      const project = validateProject(file ? JSON.parse(await file.text()) : saved.project);
+      const local = saved && { name: saved.name, updatedAt: saved.updatedAt };
+      if (!await importSource(project.source.url, project.source.name, project, { local })) return;
+      notify(local ? `Opened “${local.name}”.` : 'Project imported. Choose Save to keep a local copy.');
     } catch (error) { notify(error.message, 'error'); }
+    finally { setBusy(''); }
   }
   async function exportSheet(format) {
     const pdf = format === 'pdf';
@@ -586,16 +632,18 @@ export default function App() {
     if (PAGE_SIZES[preset]) setPage(PAGE_SIZES[preset]);
   }
 
-  function toggleAutoRepack(enabled) {
+  function changePlacementMode(mode) {
     rememberEdit();
-    if (!enabled) setItems(positionedItems());
-    setPacking(previous => ({ ...previous, autoRepack: enabled }));
-    setPageIndex(0);
+    if (packing.autoRepack) setItems(positionedItems());
+    setPacking(previous => ({ ...previous, ...mode }));
+    if (mode.autoRepack) setPageIndex(0);
   }
   function placeCopies(changes) {
-    const moved = new Map(changes.map(p => [p.instanceId, p]));
-    const problem = spacingProblem(placements.map(p => moved.get(p.instanceId) ?? p), packing.gap);
-    if (problem && !layout.error) return notify(problem, 'error');
+    if (!packing.freePlacement && !layout.error) {
+      const moved = new Map(changes.map(p => [p.instanceId, p]));
+      const problem = spacingProblem(placements.map(p => moved.get(p.instanceId) ?? p), packing.gap);
+      if (problem) return notify(problem + ' Enable Free placement to move freely.', 'error');
+    }
     rememberEdit();
     if (packing.autoRepack) setPacking(previous => ({ ...previous, autoRepack: false }));
     setItems(applyPrintPositions(positionedItems(), changes));
@@ -624,8 +672,14 @@ export default function App() {
   }
   function packDecals(scope) {
     try {
+      const options = { ...packing, reserveBottom: reserve };
+      if (scope === 'selection') {
+        const changes = repackSelection(placements, selectedCopies, page, options);
+        placeCopies(changes);
+        return;
+      }
       const pack = scope === 'all' ? repackAll : packOverflow;
-      const changes = pack(layout, page, { ...packing, reserveBottom: reserve });
+      const changes = pack(layout, page, options);
       if (!changes.length) return notify('These decals are too large. Try larger paper, smaller margins or a smaller decal size.', 'error');
       rememberEdit();
       setItems(applyPrintPositions(items, changes));
@@ -689,11 +743,17 @@ export default function App() {
   const exportWarning = !mmPerPixel ? 'Set the real size in Image setup before printing.'
     : waitingCount ? `${waitingCount} awaiting rebuild. Rebuild in Decal creation or uncheck them here.`
     : !printableItems.length ? 'Include a rebuilt decal to export a sheet.'
-    : layout.error || (layout.unplaced.length ? 'Some decals are outside the print area. Pack them or adjust their size or position.' : '');
+    : layout.error || (layout.unplaced.length ? 'Some decals are outside the print area. Pack them or adjust their size or position.' : layout.warning);
 
-  return <div className={measuring ? "app-shell studio image-setup" : "app-shell studio"} onDragOver={event => event.preventDefault()} onDrop={event => { event.preventDefault(); if (!busy && !batch) importFile(event.dataTransfer.files[0]); }}>
+  return <div className={measuring ? "app-shell studio image-setup" : "app-shell studio"} onDragOver={event => event.preventDefault()} onDrop={event => { event.preventDefault(); if (!busy && !batch && !projectDialog) importFile(event.dataTransfer.files[0]); }}>
     <header className="app-header">
-      <div className="brand"><span className="brand-icon"><Layers size={23} strokeWidth={1.6}/></span><span>decal<span className="brand-light">studio</span></span></div>
+      <div className="brand"><span className="brand-icon"><Layers size={23} strokeWidth={1.6}/></span>
+        <span>decal<span className="brand-light">studio</span>
+          {localProject && <small className="project-name" title={localProject.name + (dirty ? ' · Unsaved changes' : '')}>
+            {dirty && <span aria-label="Unsaved changes">● </span>}{localProject.name}
+          </small>}
+        </span>
+      </div>
       {!measuring && <nav className="step-nav" aria-label="Workflow">
         {STEPS.map((title, index) => {
           const number = index + 1;
@@ -707,8 +767,11 @@ export default function App() {
       <nav className="header-actions" aria-label="Project">
         {!measuring && <Button icon={Ruler} className="quiet" disabled={!!busy} onClick={adjustImage} title="Adjust crop and real size">Image setup</Button>}
         <Button icon={Layers} disabled={!!busy} onClick={() => setComposer(true)}>PDF Composer</Button>
-        <Button icon={FolderOpen} className="quiet" disabled={!!busy} onClick={() => projectInput.current.click()} aria-label="Open project" title="Open project">{measuring ? "Open project" : "Open"}</Button>
-        <Button icon={Save} className="outline" disabled={!source || !!busy} onClick={saveProject} aria-label="Save project" title="Save project">Save</Button>
+        <Button icon={Plus} className="quiet" disabled={!!busy} onClick={() => fileInput.current.click()} title="Start a new project with an image">New project</Button>
+        <Button icon={FolderOpen} className="quiet" disabled={!!busy} onClick={() => setProjectDialog('open')} aria-label="Open project" aria-haspopup="dialog" title="Open project or manage JSON files">{measuring ? 'Open project' : 'Open'}</Button>
+        <Button icon={Save} className="outline" disabled={!source || !!busy} aria-label="Save project"
+          title={localProject ? 'Save changes to ' + localProject.name : 'Save project locally'}
+          onClick={() => localProject ? saveProject(localProject).catch(error => notify(error.message, 'error')) : setProjectDialog('save')}>Save</Button>
         <button className="icon-button" title="Settings" aria-label="Settings" onClick={() => setSettingsOpen(true)}><Settings2 size={19}/></button>
         <button className="icon-button" title="How to use Decal Studio" aria-label="Help" onClick={() => setHelp(true)}><HelpCircle size={19}/></button>
       </nav>
@@ -887,7 +950,8 @@ export default function App() {
           <div className="packing-options">
             <NumberField label="Cutting gap" value={packing.gap} min={0} max={50} onChange={value => setPacking(previous => ({ ...previous, gap: Number(value) }))}/>
             <label><input type="checkbox" checked={packing.allowRotation} onChange={event => setPacking(previous => ({ ...previous, allowRotation: event.target.checked }))}/> Allow 90° rotation</label>
-            <label><input type="checkbox" checked={!!packing.autoRepack} disabled={!!busy} onChange={event => toggleAutoRepack(event.target.checked)}/> Auto-repack on changes</label>
+            <PackingControls settings={packing} busy={!!busy} onMode={changePlacementMode}
+              canPack={placements.filter(p => selectedCopies.has(p.instanceId)).length > 1} onPack={() => packDecals('selection')}/>
             {!packing.autoRepack && layout.unplaced.length > 0 && <>
               <strong>{layout.unplaced.length} outside the print area</strong>
               <p>Keep placed decals fixed and use extra sheets if needed. Sizes stay unchanged.</p>
@@ -908,7 +972,11 @@ export default function App() {
       </>}
     </Workspace>
     <input ref={fileInput} className="hidden" type="file" accept="image/png,image/jpeg,image/webp,image/bmp" onChange={event => { importFile(event.target.files[0]); event.target.value = ''; }}/>
-    <input ref={projectInput} className="hidden" type="file" accept=".json,.decal.json" onChange={event => { openProject(event.target.files[0]); event.target.value = ''; }}/>
+    <input ref={projectInput} className="hidden" type="file" accept=".json,.decal.json" onChange={event => { openProject({ file: event.target.files[0] }); event.target.value = ''; }}/>
+    {projectDialog && <ProjectDialog key={projectDialog} mode={projectDialog} current={localProject} source={source} busy={!!busy}
+      onClose={() => setProjectDialog(null)} onSave={saveProject} onOpen={name => openProject({ name })}
+      onImport={() => { setProjectDialog(null); projectInput.current.click(); }}
+      onDownload={downloadProject} onCopy={() => setProjectDialog('save')}/>}
     {pendingCrop && <CropDialog key={pendingCrop.id} image={pendingCrop.image} name={pendingCrop.name} isUploaded={pendingCrop.uploaded} onApply={applyPictureCrop} onCancel={() => setPendingCrop(null)} busy={!!busy}/>}
     {notice && <div className={`toast ${notice.type}`} role="status">{notice.type === 'error' ? <HelpCircle size={18}/> : <Check size={18}/>}<span>{notice.text}</span><button aria-label="Dismiss message" onClick={() => setNotice(null)}><X size={15}/></button></div>}
     {settingsOpen && <VisionSettings settings={vision} onSave={settingsSaved} onClose={() => setSettingsOpen(false)}/>}

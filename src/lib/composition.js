@@ -1,8 +1,8 @@
-import { packItems, spacingProblem } from './geometry.js';
-export { intersects } from './geometry.js';
+import { bounds, defaultPacking, packItems, packZone, spacingProblem } from './geometry.js';
+export { bounds, intersects } from './geometry.js';
 
 export const uid = () => crypto.randomUUID();
-export const defaults = { width: 210, height: 297, margin: 5, gap: 2, testSquare: true, allowRotation: true, autoRepack: true };
+export const defaults = { width: 210, height: 297, testSquare: true, ...defaultPacking };
 const eps = 0.00001;
 const bottom = settings => settings.height - settings.margin - (settings.testSquare ? 16 : 0);
 
@@ -21,14 +21,7 @@ export function layoutProblem(copies, settings) {
     if (p.x < margin - eps || p.y < margin - eps || p.x + p.width > width - margin + eps
         || p.y + p.height > bottom(settings) + eps) return 'A decal is outside the printable area on sheet ' + (p.page + 1) + '.';
   }
-  return spacingProblem(copies, gap);
-}
-
-export function bounds(items) {
-  const x = Math.min(...items.map(p => p.x));
-  const y = Math.min(...items.map(p => p.y));
-  return { x, y, width: Math.max(...items.map(p => p.x + p.width)) - x,
-    height: Math.max(...items.map(p => p.y + p.height)) - y };
+  return settings.freePlacement ? '' : spacingProblem(copies, gap);
 }
 
 export function groups(copies) {
@@ -49,33 +42,49 @@ export function rotateGroup(items) {
 
 // A group occupies one rectangle. Moving or rotating it never changes the
 // relative positions of its members. Existing locked copies reserve their space.
-export function arrange(copies, settings, only) {
+function partitionGroups(copies, settings, only) {
   if (copies.length > 2000) throw new Error('Use up to 2,000 printed copies.');
   const fixedPlacements = [];
   const moving = new Map();
   for (const [id, members] of groups(copies)) {
     if (members.some(p => p.locked || (only && !only.has(p.id)))) fixedPlacements.push(...members);
     else {
-      if (members.length > 1 && spacingProblem(members, settings.gap)) {
+      if (!settings.freePlacement && members.length > 1 && spacingProblem(members, settings.gap)) {
         throw new Error('Decals inside a group need more space. Ungroup them or reduce the cutting gap.');
       }
       moving.set(id, members);
     }
   }
-  const problem = layoutProblem(fixedPlacements, settings);
-  if (problem) throw new Error(problem + ' Move or unlock fixed decals first.');
-  const packed = packItems(Array.from(moving, ([id, members]) => ({ id, ...bounds(members) })),
-    { width: settings.width, height: bottom(settings) + settings.margin }, { ...settings, fixedPlacements });
-  if (packed.unplaced.length) throw new Error('A decal or group is too large. Try larger paper, smaller margins or ungrouping.');
+  const boxes = Array.from(moving, ([id, members]) => ({ id, page: members[0].page, ...bounds(members) }));
+  return { moving, boxes, fixedPlacements };
+}
+
+function placeGroups(copies, moving, placements) {
   const results = new Map();
-  for (const placement of packed.placements.slice(fixedPlacements.length)) {
+  for (const placement of placements) {
     const members = moving.get(placement.id);
     const origin = bounds(members);
     for (const p of placement.rotation ? rotateGroup(members) : members) {
       results.set(p.id, { ...p, x: placement.x + (p.x - origin.x), y: placement.y + (p.y - origin.y), page: placement.page });
     }
   }
-  const next = copies.map(p => results.get(p.id) ?? p);
+  return copies.map(p => results.get(p.id) ?? p);
+}
+
+export function arrangeSelection(copies, settings, selected, sheet) {
+  const visible = copies.filter(p => p.page === sheet);
+  const { moving, boxes, fixedPlacements } = partitionGroups(visible, settings, selected);
+  const packed = packZone(boxes, fixedPlacements, settings, { ...settings, reserveBottom: settings.testSquare ? 16 : 0 });
+  return placeGroups(copies, moving, packed);
+}
+
+export function arrange(copies, settings, only) {
+  const { moving, boxes, fixedPlacements } = partitionGroups(copies, settings, only);
+  const problem = layoutProblem(fixedPlacements, settings);
+  if (problem) throw new Error(problem + ' Move or unlock fixed decals first.');
+  const packed = packItems(boxes, { width: settings.width, height: bottom(settings) + settings.margin }, { ...settings, fixedPlacements });
+  if (packed.unplaced.length) throw new Error('A decal or group is too large. Try larger paper, smaller margins or ungrouping.');
+  const next = placeGroups(copies, moving, packed.placements.slice(fixedPlacements.length));
   const warning = layoutProblem(next, settings);
   if (warning) throw new Error(warning);
   return next;
@@ -126,8 +135,8 @@ export function validateComposition(raw, pages) {
   const settings = {};
   for (const [key, value] of Object.entries(defaults)) {
     // Older compositions were arranged manually.
-    if (key === 'autoRepack' && raw.settings?.[key] === undefined) {
-      settings.autoRepack = false;
+    if ((key === 'autoRepack' || key === 'freePlacement') && raw.settings?.[key] === undefined) {
+      settings[key] = false;
       continue;
     }
     const input = raw.settings?.[key];
@@ -136,6 +145,7 @@ export function validateComposition(raw, pages) {
       : !Number.isFinite(input) || input < (dimension ? 30 : 0) || input > (dimension ? 2000 : 100)) fail();
     settings[key] = input;
   }
+  if (settings.freePlacement) settings.autoRepack = false;
   const ids = new Set();
   function checkId(id) {
     if (typeof id !== 'string' || !/^[a-zA-Z0-9-]{1,80}$/.test(id) || ids.has(id)) fail();

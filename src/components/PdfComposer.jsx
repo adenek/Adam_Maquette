@@ -1,12 +1,14 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, Download, FilePlus2, FolderOpen, Layers, Redo2, Save, Undo2, X } from 'lucide-react';
-import { arrange, compactSheets, defaults, duplicate, groups, layoutProblem, rotateGroup, newCopies, setQuantities, uid } from '../lib/composition.js';
+import { arrange, arrangeSelection, compactSheets, defaults, duplicate, groups, layoutProblem, rotateGroup, newCopies, setQuantities, uid } from '../lib/composition.js';
+import { spacingProblem } from '../lib/geometry.js';
 import { composePdf } from '../lib/pdfArtwork.js';
 import { importPdfs, openComposition, saveComposition } from '../lib/pdfSources.js';
 import { selectIds } from '../lib/selection.js';
 import { placePaste } from '../lib/printLayout.js';
 import { download } from '../lib/export.js';
 import PrintPreview from './PrintPreview.jsx';
+import PackingControls from './PackingControls.jsx';
 import './pdfComposer.css';
 
 const empty = { files: [], pages: [], regions: [], copies: [], settings: defaults };
@@ -56,12 +58,14 @@ export default function PdfComposer({ open, onClose }) {
   const ids = new Set(selected);
   const chosen = all.filter(p => ids.has(p.id));
   const problem = layoutProblem(copies, settings);
+  const warning = settings.freePlacement && spacingProblem(copies, settings.gap);
   const reserve = settings.testSquare ? 16 : 0;
   const area = (settings.width - settings.margin * 2) * (settings.height - settings.margin * 2 - reserve);
   const usage = area > 0 && sheets ? copies.reduce((sum, p) => sum + p.width * p.height, 0) / area / sheets : 0;
   const visible = printing ? copies.filter(p => p.page === index) : regions.filter(p => p.pageId === current?.id);
   const placements = visible.map((p, i) => ({ ...(printing ? p : p.box), instanceId: p.id, name: 'decal ' + (i + 1) }));
   const locked = chosen.some(p => p.locked);
+  const canPack = printing && groups(visible.filter(p => ids.has(p.id) && !p.locked)).size > 1;
   const quantityValid = Number.isInteger(+quantity) && +quantity >= 1 && +quantity <= 100;
 
   useEffect(() => {
@@ -169,6 +173,12 @@ export default function PdfComposer({ open, onClose }) {
       setSheet(placed.find(p => p.id === selection[0])?.page ?? 0);
     } catch (error) { setMessage(error.message); }
   }
+  function packSelection() {
+    try {
+      const placed = arrangeSelection(copies, settings, ids, index);
+      commit({ copies: placed, settings: { ...settings, autoRepack: false } }, selected);
+    } catch (error) { setMessage(error.message); }
+  }
   function add(preserve = false, repack = false) {
     if (!quantityValid || !chosen.length) return;
     if (copies.length + chosen.length * +quantity > 2000) return setMessage('Use up to 2,000 printed copies.');
@@ -258,7 +268,7 @@ export default function PdfComposer({ open, onClose }) {
     onCancel={e => { e.preventDefault(); if (!busy) onClose(); }}
     onDragOver={e => e.preventDefault()} onDrop={e => { e.preventDefault(); e.stopPropagation(); if (!busy) load(e.dataTransfer.files); }}>
     <svg width="0" height="0" aria-hidden="true" style={{ position: 'absolute' }}>
-      <defs>{pages.map(page => <image key={page.id} id={'pc-page-' + page.id} href={page.preview}
+      <defs>{pages.map(page => <image key={page.id} id={'pc-page-' + page.id} href={page.vectorUrl}
         width={page.width} height={page.height} preserveAspectRatio="none"/>)}</defs>
     </svg>
     <header>
@@ -378,8 +388,9 @@ export default function PdfComposer({ open, onClose }) {
             <button className="button full primary" disabled={printing ? !copies.length : !canAdd}
               onClick={() => printing ? pack(copies) : add(false, true)}>Auto-arrange</button>
             <p>{printing ? 'Repack unlocked decals at actual size. Ungroup to pack decals individually.' : 'Add the selection and repack unlocked decals.'}</p>
-            <label><input type="checkbox" checked={settings.autoRepack} onChange={e => configure({ autoRepack: e.target.checked })}/> Auto-repack on changes</label>
-            <p>Repack when paper, spacing or copy counts change. Locked decals stay in place.</p>
+            <PackingControls settings={settings} busy={!!busy} onMode={configure}
+              onPack={printing ? packSelection : undefined} canPack={canPack}/>
+            {settings.autoRepack && <p>Repack when paper, spacing or copy counts change. Locked decals stay in place.</p>}
           </section>
           <section>
             <h2>Paper &amp; spacing</h2>
@@ -403,6 +414,7 @@ export default function PdfComposer({ open, onClose }) {
         <div className="pc-tools pc-foot">
           <strong>{copies.length} prints · {sheets} {sheets === 1 ? 'sheet' : 'sheets'} · {Math.round(usage * 100)}% used</strong>
           {problem && <div className="inline-warning">{problem} Adjust the layout before exporting.</div>}
+          {!problem && warning && <div className="inline-warning">{warning}</div>}
           <button className="button primary full" disabled={!copies.length || !!problem} onClick={() => run('Creating PDF…', async () => {
             download(await composePdf(state), 'combined-decals.pdf', 'application/pdf');
           })}><Download size={16}/>Export combined PDF</button>

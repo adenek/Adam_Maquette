@@ -20,7 +20,15 @@ Use **Settings → Update from GitHub** in the app opened by **launch.bat**. If 
 
 The installer creates a Git checkout of the public `main` branch. You can also use `git clone https://github.com/adenek/Adam_Maquette.git`. A GitHub source ZIP lacks the Git history needed for updates. The updater downloads anonymously, only fast-forwards a clean checkout and never pushes changes.
 
-Keep your saved `.decal.json` files in Documents or another personal folder. Open them with **Open project**. The app keeps the encrypted key and reasoning preference under `%LOCALAPPDATA%\Decal Studio`. Panel positions stay in the same browser profile at the same local address. Updating leaves those locations alone.
+The app keeps projects, the encrypted key and the reasoning preference under `%LOCALAPPDATA%\Decal Studio`. Panel positions stay in the same browser profile at the same local address. Updating leaves those locations alone.
+
+## Save and reopen projects
+
+Choose **Save**, enter a project name and select **Save locally**. Later saves update that project in `%LOCALAPPDATA%\Decal Studio\Projects`. A dot beside the project name indicates unsaved changes. Choose **Open project** (or **Open** in the editor) to reopen a saved project from any browser on this computer under the same Windows account.
+
+Choose **New project** to select a different image. Confirm the crop or use the full image to start with a fresh measurement, decal list and print settings. Cancelling the image picker or crop keeps the current project open.
+
+In the **Open** menu, **Save a copy** creates a separately named project. **Download JSON** makes a portable backup of your current work. Use **Import JSON** to open an existing `.decal.json` file, then choose **Save** to keep a local copy.
 
 ## Connect to OpenAI
 
@@ -86,7 +94,9 @@ In the print preview, select one or more decals on the sheet and press **Ctrl+C*
 
 Set the cutting gap and choose whether to allow 90° rotation. In **Paper & export**, turn on **Auto-repack on changes** to fit copies together as you change the decals, quantities, paper or spacing. Turn it off or drag a decal to keep the packed positions and resume manual placement. **Repack all** rearranges the sheet once. If a copy cannot fit, adjust the settings before exporting.
 
-The app checks the full rectangular bounds of each decal, including transparent edges. Export is disabled if any copies overlap or lack cutting space. A gap of zero allows edges to touch.
+To pack just part of a sheet, select two or more decals in the print preview and choose **Repack selection**. The dashed outline shows the area the app tries first. If more space is needed, it looks just beyond the outline on the same sheet. Other decals stay fixed. If the selection cannot fit, the layout stays unchanged. This switches off automatic repacking.
+
+New projects start in **Free placement** so you can drag decals without snapping back. The app still checks their rectangular bounds, including transparent edges. Overlap and cutting-gap warnings allow export in this mode, so check the preview before printing. Margins and the test-square space still apply. With **Free placement** off, spacing conflicts block export. A gap of zero allows edges to touch.
 
 To keep placed decals fixed, choose **Pack outside decals** when decals fall outside the print area. Both options preserve printed sizes, reserve space for the optional test square and add sheets as needed. **Undo** reverses packing or a group move in one step.
 
@@ -98,9 +108,11 @@ Open **PDF Composer** from the top toolbar. It runs locally and works independen
 
 1. Choose **Import PDFs** or drop multiple PDFs into the composer. Newly imported decals start selected. Check each page in **Sources**. New Decal Studio PDFs carry exact decal boundaries. Older files use visual detection, which can miss marks, split lettering or combine neighbours. Use **Delete regions** and **Draw region** to correct the selection. Leave out unwanted labels and test squares.
 2. Choose **Select all** or press **Ctrl+A** for every source decal. **Select PDF** and **Select page** limit selection to one file or page. Ctrl-click toggles, Shift-click selects a list range, and dragging a box selects several decals. The **Print** tab has its own selection of placed copies.
-3. Set paper size, margin, cutting gap and copies. **Auto-arrange** in **Sources** adds the selection and packs all unlocked copies. New compositions have **Auto-repack on changes** enabled. Paper, spacing and quantity changes repack the unlocked decals. Turn this off to use **Add selected** while keeping existing copies in place.
+3. Set paper size, margin, cutting gap and copies. New compositions start in **Free placement**. Use **Add selected** to keep existing copies in place or **Auto-arrange** to add the selection and pack all unlocked copies. Turn on **Auto-repack on changes** to repack unlocked decals when paper, spacing or quantities change.
 4. In **Print**, **Auto-arrange** repacks existing copies without adding any. Lock decals to keep their positions. Groups move as a unit, so use **Ungroup** to pack their members separately. To change quantities, select decals in **Sources**, enter the desired number and choose **Set total**. **Undo** reverses an edit and its resulting repack together.
 5. **Export combined PDF** saves the occupied sheets as one PDF. Print at **Actual size / 100%**, disable **Fit to page** and measure the optional 10 mm square. If a decal cannot fit, adjust the paper or margins. The composer never shrinks the artwork.
+
+**Repack selection** and **Free placement** work in **Print** for one PDF or several combined PDFs. Repacking affects only the selected unlocked decals on the current sheet. A group counts as one decal.
 
 **Keep source positions** turns off auto-repacking and groups decals at their original coordinates on a separate sheet per source page. To include an entire page with its margins, choose **Select whole page as one region**, match its paper dimensions, set the margin to zero and disable the extra test square.
 

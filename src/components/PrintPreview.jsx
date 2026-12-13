@@ -2,6 +2,8 @@ import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 're
 import { ArrowLeft, ArrowRight, Layers, Maximize, ZoomIn, ZoomOut } from 'lucide-react';
 import { wheelZoom, zoomAnchor } from '../lib/viewport.js';
 import { boxSelection, moveCopies, selectIds } from '../lib/selection.js';
+import { bounds } from '../lib/geometry.js';
+import { printArtwork } from '../lib/export.js';
 
 const fit = { zoom: 100, x: 0, y: 0 };
 function viewAt(zoom, x, y) {
@@ -23,7 +25,7 @@ export default function PrintPreview({ page, pageIndex, pageCount, changeSheet, 
   const [width, setWidth] = useState(1);
   const height = width * page.height / page.width;
   const artwork = useMemo(() => new Map(items?.map(item => [item.id, {
-    name: item.name, url: `data:image/svg+xml;charset=utf-8,${encodeURIComponent(item.svg)}`,
+    name: item.name, url: `data:image/svg+xml;charset=utf-8,${encodeURIComponent(printArtwork(item, item.width, item.height))}`,
   }])), [items]);
 
   useLayoutEffect(() => {
@@ -100,6 +102,8 @@ export default function PrintPreview({ page, pageIndex, pageCount, changeSheet, 
   }
   function cancel() { gesture.current = null; setPreview(null); }
   const highlighted = new Set(preview?.ids ?? selection);
+  const movable = source ? [] : placements.filter(p => !p.locked && highlighted.has(p.instanceId));
+  const showZone = !preview && new Set(movable.map(p => p.group ?? p.instanceId)).size > 1;
   const zoomBy = factor => setView(viewAt(Math.max(10, Math.min(1600, view.zoom * factor)), view.x, view.y));
 
   function shortcuts(event) {
@@ -153,7 +157,7 @@ export default function PrintPreview({ page, pageIndex, pageCount, changeSheet, 
         <svg className="print-svg" viewBox={`0 0 ${page.width} ${page.height}`} aria-label="Print sheet">
           <defs><pattern id={renderArtwork ? 'composer-checker' : 'preview-checker'} width="5" height="5" patternUnits="userSpaceOnUse"><rect width="5" height="5" fill="#fff"/><path d="M0 0h2.5v2.5H0zm2.5 2.5H5V5H2.5z" fill="#f1f3f1"/></pattern></defs>
           <rect width={page.width} height={page.height} fill={paper === 'clear' ? renderArtwork ? 'url(#composer-checker)' : 'url(#preview-checker)' : '#fff'}/>
-          {source && <image href={source.preview} width={page.width} height={page.height} preserveAspectRatio="none"/>}
+          {source && <image href={source.vectorUrl} width={page.width} height={page.height} preserveAspectRatio="none"/>}
           {showGuides && !source && <rect x={margin} y={margin} width={Math.max(0, page.width - margin * 2)} height={Math.max(0, page.height - margin * 2 - reserve)} fill="none" stroke="#aebcb1" strokeWidth="0.3" strokeDasharray="1.5 1.5"/>}
           {placements.map(copy => {
             const item = artwork.get(copy.id);
@@ -174,6 +178,8 @@ export default function PrintPreview({ page, pageIndex, pageCount, changeSheet, 
             </g>;
           })}
           {!!reserve && <g><rect x={margin} y={page.height - margin - 10} width={10} height={10} fill="none" stroke="#333" strokeWidth="0.15"/><text x={margin + 12} y={page.height - margin - 4} fontFamily="Arial" fontSize="2.3" fill="#333">10 × 10 mm · print at 100%</text></g>}
+          {showZone && <rect {...bounds(movable)} fill="none" stroke="#1c6b56" strokeDasharray="5 3"
+            pointerEvents="none" vectorEffect="non-scaling-stroke"/>}
           {preview?.rect && <rect {...preview.rect} fill="#1c6b5622" stroke="#1c6b56" vectorEffect="non-scaling-stroke"/>}
         </svg>
       </div>

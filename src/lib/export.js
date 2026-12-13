@@ -2,6 +2,12 @@ export function escapeXml(value) {
   return String(value).replace(/[&<>"']/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' })[character]);
 }
 
+// Use the original crop coordinates both on the print sheet and in its preview.
+export function printArtwork({ svg, box }, width, height) {
+  const body = svg.replace(/<\?xml[^>]*>/g, '').replace(/^[\s\S]*?<svg\b[^>]*>/i, '').replace(/<\/svg>\s*$/i, '');
+  return `<svg xmlns="http://www.w3.org/2000/svg" x="0" y="0" width="${width}" height="${height}" viewBox="0 0 ${box.width} ${box.height}" preserveAspectRatio="none">${body}</svg>`;
+}
+
 export function sheetSvg(page, placements, items, { guides = false, testSquare = false, margin = 5 } = {}) {
   const content = placements.map(placement => {
     const item = items.find(candidate => candidate.id === placement.id);
@@ -13,9 +19,7 @@ export function sheetSvg(page, placements, items, { guides = false, testSquare =
       : `translate(${placement.x} ${placement.y})`;
     let artwork;
     if (item.svg) {
-      // Tracer output contains filled paths only. Keep its original coordinate system.
-      const body = item.svg.replace(/<\?xml[^>]*>/g, '').replace(/^[\s\S]*?<svg\b[^>]*>/i, '').replace(/<\/svg>\s*$/i, '');
-      artwork = `<svg x="0" y="0" width="${width}" height="${height}" viewBox="0 0 ${item.box.width} ${item.box.height}" preserveAspectRatio="none">${body}</svg>`;
+      artwork = printArtwork(item, width, height);
     } else {
       artwork = `<image width="${width}" height="${height}" href="${escapeXml(item.image)}"/>`;
     }

@@ -5,9 +5,11 @@ import { fileURLToPath } from 'node:url';
 import { InputError, makePdf, makePrintPng } from './processing.js';
 import { createVision } from './vision.js';
 import { createUpdater } from './update.js';
+import { createProjects } from './projects.js';
+import { MAX_PROJECT_SIZE } from '../src/lib/project.js';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
-export function createApp(vision = createVision(), update = createUpdater(root)) {
+export function createApp(vision = createVision(), update = createUpdater(root), projects = createProjects()) {
   const app = express();
   app.disable('x-powered-by');
   app.use((req, res, next) => {
@@ -15,6 +17,33 @@ export function createApp(vision = createVision(), update = createUpdater(root))
     if (origin && !/^http:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?$/.test(origin)) return res.status(403).json({ error: 'This app only accepts requests from your computer.' });
     res.setHeader('X-Content-Type-Options', 'nosniff');
     next();
+  });
+  app.use('/api/projects', (req, res, next) => {
+    res.set('Cache-Control', 'no-store');
+    if (!/^(localhost|127\.0\.0\.1)(:\d+)?$/i.test(req.get('host') || '') ||
+        req.get('X-Decal-Studio') !== 'projects' || (req.method === 'POST' && !req.is('application/json'))) {
+      return res.status(403).json({ error: 'Use the local Decal Studio project menu.' });
+    }
+    next();
+  });
+  app.get('/api/projects', async (req, res) => {
+    res.json(req.query.name === undefined ? await projects.list() : await projects.open(req.query.name));
+  });
+  app.post('/api/projects', express.json({ limit: MAX_PROJECT_SIZE + 1024 }), async (req, res) => {
+    res.json(await projects.save(req.body));
+  });
+  app.post('/api/preview/pdf', (req, res, next) => {
+    res.set('Cache-Control', 'no-store');
+    if (!/^(localhost|127\.0\.0\.1)(:\d+)?$/i.test(req.get('host') || '') ||
+        req.get('X-Decal-Studio') !== 'preview' || !req.is('application/pdf')) {
+      return res.status(403).json({ error: 'Import PDFs from the local PDF Composer.' });
+    }
+    next();
+  }, express.raw({ type: 'application/pdf', limit: '100mb' }), async (req, res) => {
+    const remaining = Number(req.query.remaining ?? 100);
+    if (!Number.isInteger(remaining) || remaining < 1 || remaining > 100) throw new InputError('Use up to 100 source pages in a composition.');
+    const { previewPdf } = await import('./pdfPreview.js');
+    res.json(await previewPdf(req.body, remaining));
   });
   app.use(express.json({ limit: '40mb' }));
   app.get('/api/health', (_req, res) => res.json({ ok: true, service: 'decal-studio', version: '1.0.0' }));

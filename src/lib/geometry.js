@@ -1,3 +1,5 @@
+export const defaultPacking = { margin: 5, gap: 2, allowRotation: true, autoRepack: false, freePlacement: true };
+
 /**
  * Convert a measured reference rectangle into millimetres per source pixel.
  * The reference is measured in the original image, independently of preview zoom.
@@ -18,6 +20,13 @@ export function calibrate(referenceBoxPx, knownMm, axis = 'width') {
 }
 
 const EPSILON = 1e-8;
+
+export function bounds(items) {
+  const x = Math.min(...items.map(p => p.x));
+  const y = Math.min(...items.map(p => p.y));
+  return { x, y, width: Math.max(...items.map(p => p.x + p.width)) - x,
+    height: Math.max(...items.map(p => p.y + p.height)) - y };
+}
 
 function positive(value, name) {
   const number = Number(value);
@@ -101,7 +110,7 @@ function isBetter(score, existing) {
   return false;
 }
 
-function bestFit(pages, item, gap, allowRotation, fillRows) {
+function bestFit(pages, item, gap, allowRotation, fillRows, footprint) {
   let best = null;
   const orientations = [{ width: item.width, height: item.height, rotation: 0 }];
   if (allowRotation && Math.abs(item.width - item.height) > EPSILON) {
@@ -120,6 +129,11 @@ function bestFit(pages, item, gap, allowRotation, fillRows) {
           Math.max(remainingWidth, remainingHeight),
           pageIndex, free.y, free.x, orientation.rotation,
         ];
+        if (footprint) {
+          const w = Math.max(footprint.right, free.x + orientation.width) - Math.min(footprint.x, free.x);
+          const h = Math.max(footprint.bottom, free.y + orientation.height) - Math.min(footprint.y, free.y);
+          score.unshift(w * h, w + h);
+        }
         if (isBetter(score, best?.score)) {
           best = {
             ...orientation, pageIndex, x: free.x, y: free.y,
@@ -130,6 +144,88 @@ function bestFit(pages, item, gap, allowRotation, fillRows) {
     });
   });
   return best;
+}
+
+function zonePass(free, order, mode, gap, allowRotation) {
+  // occupy replaces the free list, leaving the starting space for other passes.
+  const page = { free };
+  const placed = [];
+  let footprint;
+  for (const item of order) {
+    const fit = bestFit([page], item, gap, allowRotation, mode === 'rows', footprint);
+    if (!fit) return null;
+    const { x, y, width, height, rotation } = fit;
+    occupy(page, { x, y, width: fit.paddedWidth, height: fit.paddedHeight });
+    placed.push({ ...item, x, y, width, height, rotation });
+    if (mode === 'compact') {
+      footprint = {
+        x: Math.min(footprint?.x ?? x, x), y: Math.min(footprint?.y ?? y, y),
+        right: Math.max(footprint?.right ?? x, x + width), bottom: Math.max(footprint?.bottom ?? y, y + height),
+      };
+    }
+  }
+  return placed;
+}
+
+// Work in sheet coordinates so even neighbours just outside the zone reserve
+// their cutting gap. Rotations here are relative to the displayed footprints.
+export function packZone(items, fixed, paper, { margin = 5, gap = 2, allowRotation = false, reserveBottom = 0 }) {
+  if (items.length < 2) throw new RangeError('Select at least two movable decals on this sheet.');
+  const zone = bounds(items);
+  const right = paper.width - margin, bottom = paper.height - margin - reserveBottom;
+  const byArea = (a, b) => b.width * b.height - a.width * a.height;
+  const largest = items.toSorted(byArea);
+  const required = items.reduce((area, p) => area + (p.width + gap) * (p.height + gap), 0);
+  const passes = [[largest, 'compact']];
+  if (items.length <= 500) {
+    const longest = items.toSorted((a, b) => Math.max(b.width, b.height) - Math.max(a.width, a.height) || byArea(a, b));
+    passes.push([longest, 'fit'], [longest, 'rows']);
+  }
+
+  function attempt(extra) {
+    const x = Math.max(margin, zone.x - extra), y = Math.max(margin, zone.y - extra);
+    const width = Math.min(right, zone.x + zone.width + extra) - x;
+    const height = Math.min(bottom, zone.y + zone.height + extra) - y;
+    if (width <= 0 || height <= 0 || required > (width + gap) * (height + gap) + EPSILON) return null;
+    const space = { free: [{ x, y, width: width + gap, height: height + gap }] };
+    for (const p of fixed) {
+      if (intersects(p, { x, y, width, height }, gap)) {
+        occupy(space, { x: p.x, y: p.y, width: p.width + gap, height: p.height + gap });
+      }
+    }
+    let best = null, score;
+    for (const [order, mode] of passes) {
+      const placed = zonePass(space.free, order, mode, gap, allowRotation);
+      if (!placed) continue;
+      const box = bounds(placed);
+      const candidate = [box.width * box.height, box.width + box.height, placed.filter(p => p.rotation).length];
+      if (isBetter(candidate, score)) { best = placed; score = candidate; }
+    }
+    return best;
+  }
+
+  const inside = attempt(0);
+  if (inside) return inside;
+  // A greedy pass can miss a tight but already valid fit. Never expand it.
+  if (contains({ x: margin, y: margin, width: right - margin, height: bottom - margin }, zone)
+    && !spacingProblem(items, gap) && !items.some(p => fixed.some(q => intersects(p, q, gap)))) {
+    return items.map(p => ({ ...p, rotation: 0 }));
+  }
+  // Grow equally on all available sides, then refine the first fit to 0.1 mm.
+  const limit = Math.max(paper.width, paper.height);
+  let low = 0, high = Math.max(1, gap), result;
+  while (!(result = attempt(high))) {
+    if (high >= limit) throw new RangeError('Selection cannot fit on this sheet. Reduce the cutting gap or move nearby decals.');
+    low = high;
+    high = Math.min(limit, high * 2);
+  }
+  while (high - low > 0.1) {
+    const mid = (low + high) / 2;
+    const tighter = attempt(mid);
+    if (tighter) { high = mid; result = tighter; }
+    else low = mid;
+  }
+  return result;
 }
 
 /**

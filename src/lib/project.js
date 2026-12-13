@@ -2,6 +2,7 @@
 import { validateDashSettings } from './rebuild.js';
 import { isHexColor } from './artwork.js';
 import { validReferences, MAX_REFERENCES } from './references.js';
+export const MAX_PROJECT_SIZE = 80 * 1024 * 1024;
 const MAX_DATA_URL = 40 * 1024 * 1024;
 const MAX_SVG = 25 * 1024 * 1024;
 const SVG_TAGS = new Set(['svg', 'g', 'path', 'rect', 'circle', 'ellipse', 'line', 'polyline', 'polygon', 'defs', 'clippath', 'title', 'desc']);
@@ -206,21 +207,32 @@ export function validateProject(raw) {
       axis: choice(measured.axis, 'width', ['width', 'height'], 'Reference direction'),
     };
   }
+  let setup;
+  if (raw.setup !== undefined) {
+    const draft = object(raw.setup, 'Image setup');
+    setup = {
+      reference: draft.reference == null ? null : box(draft.reference, 'Measurement area'),
+      knownSize: draft.knownSize === '' ? '' : number(draft.knownSize, NaN, -Number.MAX_VALUE, Number.MAX_VALUE, 'Measurement'),
+      axis: choice(draft.axis, 'width', ['width', 'height'], 'Reference direction'),
+    };
+  }
   const page = optionalObject(raw.page, 'Page');
   const packing = optionalObject(raw.packing, 'Packing settings');
+  const freePlacement = boolean(packing.freePlacement, false, 'Free placement');
   const trace = optionalObject(raw.traceOptions, 'Vector settings');
   const traceMode = choice(trace.mode, 'clean', ['clean', 'precise', 'smooth'], 'Trace mode');
   return {
     version: 1,
     cleanupVersion: number(raw.cleanupVersion, 0, 0, 3, 'Background cleanup version', true),
     source: { url: imageUrl(source.url, false, 'Source image'), name: text(source.name, 'Imported image', 300, 'Source image name') },
-    clean, calibration, items,
+    clean, calibration, items, ...(setup && { setup }),
     page: { width: number(page.width, 210, 30, 2000, 'Page width'), height: number(page.height, 297, 30, 2000, 'Page height') },
     packing: {
       margin: number(packing.margin, 5, 0, 100, 'Page margin'),
       gap: number(packing.gap, 2, 0, 50, 'Cutting gap'),
       allowRotation: boolean(packing.allowRotation, true, 'Allow rotation'),
-      ...(boolean(packing.autoRepack, false, 'Auto-repack') && { autoRepack: true }),
+      ...(boolean(packing.autoRepack, false, 'Auto-repack') && !freePlacement && { autoRepack: true }),
+      ...(freePlacement && { freePlacement: true }),
     },
     paper: choice(raw.paper, 'clear', ['clear', 'white'], 'Decal paper'),
     testSquare: boolean(raw.testSquare, true, 'Calibration square'),

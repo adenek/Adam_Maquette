@@ -1,54 +1,17 @@
-import { getDocument, GlobalWorkerOptions, AnnotationMode, Util } from 'pdfjs-dist';
-import worker from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
-import { detectArtwork, pt, readBoundaries } from './pdfArtwork.js';
 import { uid, validateComposition } from './composition.js';
 import { readFile } from './image.js';
 
-GlobalWorkerOptions.workerSrc = worker;
 const maxBytes = 100 * 1024 * 1024;
 
-async function calibrationMark(pdfPage, viewport) {
-  // Older Studio sheets label the test square 12 mm from its left edge.
-  const text = await pdfPage.getTextContent();
-  const label = text.items.find(item => /10\s*[×x]\s*10\s*mm.*print at 100%/i.test(item.str));
-  if (!label || viewport.rotation !== 0) return null;
-  const [,,,, x, y] = Util.transform(viewport.transform, label.transform);
-  return { x: x / pt - 12.4, y: y / pt - 6.4, width: 13 + label.width / pt, height: 10.8 };
-}
-
 async function parseFile(file, remaining) {
-  const task = getDocument({ data: file.bytes.slice(), useSystemFonts: true });
-  try {
-    const doc = await task.promise;
-    if (doc.numPages > remaining) throw new Error('Use up to 100 source pages in a composition.');
-    const { info } = await doc.getMetadata();
-    const pages = [];
-    for (let index = 0; index < doc.numPages; index++) {
-      const pdfPage = await doc.getPage(index + 1);
-      const viewport = pdfPage.getViewport({ scale: 1 });
-      const { width, height, transform, viewBox } = viewport;
-      if (!(width > 0 && height > 0 && width <= 5000 * pt && height <= 5000 * pt)) throw new Error('Unsupported PDF dimensions.');
-      const page = { id: file.id + '-' + index, fileId: file.id, index, width: width / pt, height: height / pt, transform, viewBox };
-      const canvas = document.createElement('canvas');
-      const scale = 1800 / Math.max(width, height);
-      canvas.width = Math.ceil(width * scale);
-      canvas.height = Math.ceil(height * scale);
-      const context = canvas.getContext('2d', { willReadFrequently: true });
-      const preview = pdfPage.getViewport({ scale });
-      await pdfPage.render({ canvasContext: context, viewport: preview,
-        transform: [canvas.width / preview.width, 0, 0, canvas.height / preview.height, 0, 0],
-        background: 'rgba(0,0,0,0)', annotationMode: AnnotationMode.DISABLE }).promise;
-      const exact = readBoundaries(info, page);
-      const mark = !exact && info?.Creator === 'Decal Studio local app' ? await calibrationMark(pdfPage, viewport) : null;
-      const boxes = exact ?? detectArtwork(context.getImageData(0, 0, canvas.width, canvas.height), page, 0.8, mark);
-      pages.push({ ...page, preview: canvas.toDataURL(), exact: !!exact, boxes });
-      canvas.width = canvas.height = 0;
-      pdfPage.cleanup();
-    }
-    return pages;
-  } catch (error) {
-    throw new Error(file.name + ' — ' + (error.name === 'PasswordException' ? 'Choose an unlocked PDF.' : error.message));
-  } finally { await task.destroy(); }
+  const response = await fetch('/api/preview/pdf?remaining=' + remaining, {
+    method: 'POST', headers: { 'Content-Type': 'application/pdf', 'X-Decal-Studio': 'preview' },
+    body: file.bytes,
+  });
+  if (response.status === 404) throw new Error('Restart Decal Studio to enable vector PDF previews.');
+  const pages = await response.json();
+  if (!response.ok) throw new Error(file.name + ' — ' + pages.error);
+  return pages.map(page => ({ ...page, id: file.id + '-' + page.index, fileId: file.id }));
 }
 
 export async function importPdfs(input, current) {

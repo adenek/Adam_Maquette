@@ -30,6 +30,17 @@ test('valid projects preserve vectors and calibration while discarding untrusted
   assert.equal('extra' in parsed.items[0], false);
 });
 
+test('free placement survives saving, disables auto-repack and requires a boolean', () => {
+  const raw = project();
+  raw.packing.freePlacement = true;
+  raw.packing.autoRepack = true;
+  const parsed = validateProject(raw);
+  assert.equal(parsed.packing.freePlacement, true);
+  assert.ok(!parsed.packing.autoRepack);
+  raw.packing.freePlacement = 'true';
+  assert.throws(() => validateProject(raw), /Free placement/);
+});
+
 test('optional reference images survive project round trips and must be bounded embedded PNGs', () => {
   const raw = project();
   assert.equal(validateProject(raw).items[0].references, undefined);

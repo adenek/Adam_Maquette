@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { PDFDocument, PDFName, degrees, rgb } from 'pdf-lib';
-import { arrange, compactSheets, defaults, duplicate, layoutProblem, newCopies, rotateGroup,
+import { arrange, arrangeSelection, compactSheets, defaults, duplicate, layoutProblem, newCopies, rotateGroup,
   setQuantities, validateComposition } from '../src/lib/composition.js';
 import { composePdf, detectArtwork, pt, readBoundaries } from '../src/lib/pdfArtwork.js';
 import { makePdf } from '../server/processing.js';
@@ -12,7 +12,43 @@ const regions = [
   { id: 'c', pageId: 'two', box: { x: 10, y: 10, width: 20, height: 10 } },
 ];
 const pages = ['one', 'two'].map(id => ({ id, width: 100, height: 100, index: 0 }));
-const settings = { ...defaults, allowRotation: false };
+const settings = { ...defaults, allowRotation: false, autoRepack: true, freePlacement: false };
+
+test('new PDF compositions allow free placement without automatic repacking', () => {
+  assert.equal(defaults.freePlacement, true);
+  assert.equal(defaults.autoRepack, false);
+  assert.equal(layoutProblem(newCopies(regions, 0, false), defaults), '');
+});
+
+test('local packing preserves PDF groups, locked neighbours and selected copies on other sheets', () => {
+  const copies = newCopies(regions, 0, true);
+  copies[2].page = 0;
+  copies[2].x = 100;
+  copies.push({ ...copies[2], id: 'fixed', group: undefined, locked: true, x: 60 },
+    { ...copies[2], id: 'other', group: undefined, page: 1 });
+  const next = arrangeSelection(copies, settings, new Set(copies.map(p => p.id)), 0);
+  assert.equal(next[1].x - next[0].x, 30);
+  assert.equal(next[2].x, 82);
+  assert.deepEqual(next.slice(3), copies.slice(3));
+  assert.equal(layoutProblem(next, settings), '');
+  assert.equal(copies[2].x, 100);
+});
+
+test('free placement persists and permits tight gaps without bypassing the test square or margins', () => {
+  const copies = newCopies(regions, 0, false);
+  const raw = { version: 1, regions, copies, settings: { ...settings, freePlacement: true, autoRepack: false } };
+  const loaded = validateComposition(raw, pages);
+  assert.equal(loaded.settings.freePlacement, true);
+  assert.equal(layoutProblem(loaded.copies, loaded.settings), '');
+  assert.match(layoutProblem(loaded.copies, settings), /overlap/);
+  for (const change of [{ x: 0 }, { y: 271 }]) {
+    assert.match(layoutProblem([{ ...copies[0], ...change }], loaded.settings), /outside/);
+  }
+  delete raw.settings.freePlacement;
+  assert.equal(validateComposition(raw, pages).settings.freePlacement, false);
+  raw.settings.freePlacement = 'true';
+  assert.throws(() => validateComposition(raw, pages), /Invalid/);
+});
 
 test('keep positions groups each source page independently and packs the groups together', () => {
   const copies = newCopies(regions, 0, true);

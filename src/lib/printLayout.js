@@ -1,5 +1,4 @@
-import { packItems, spacingProblem } from './geometry.js';
-import { bounds, intersects } from './composition.js';
+import { bounds, intersects, packItems, packZone, spacingProblem } from './geometry.js';
 
 const EPSILON = 1e-8;
 
@@ -92,13 +91,21 @@ function packCopies(copies, fixedPlacements, page, options) {
     width: page.width, height: page.height - (options.reserveBottom ?? 16),
   }, { ...options, fixedPlacements });
   if (packed.pageCount > 100) throw new RangeError('Packing would exceed 100 sheets. Reduce copies or use larger paper.');
-  const problem = spacingProblem(packed.placements, options.gap ?? 2);
+  const problem = !options.freePlacement && spacingProblem(packed.placements, options.gap ?? 2);
   if (problem) throw new RangeError(problem + ' Use Repack all.');
   return packed.placements.slice(fixedPlacements.length);
 }
 
 export function packOverflow(layout, page, options = {}) {
   return packCopies(layout.unplaced, layout.placements, page, options);
+}
+
+export function repackSelection(visible, selected, page, options = {}) {
+  const moving = visible.filter(p => selected.has(p.instanceId));
+  const fixed = visible.filter(p => !selected.has(p.instanceId));
+  const rotations = new Map(moving.map(p => [p.instanceId, p.rotation ?? 0]));
+  const packed = packZone(moving, fixed, page, { reserveBottom: 16, ...options });
+  return packed.map(p => ({ ...p, rotation: (rotations.get(p.instanceId) + p.rotation) % 180 }));
 }
 
 export function repackAll(layout, page, options = {}) {
@@ -221,7 +228,7 @@ export function layoutAtSourcePositions(items, page, options = {}) {
   const conflict = spacingProblem(placements, options.gap);
   return {
     placements, pageCount, unplaced,
-    ...(conflict && { error: conflict + ' Use Repack all or adjust the positions.' }),
+    ...(conflict && (options.freePlacement ? { warning: conflict } : { error: conflict + ' Use Repack all or adjust the positions.' })),
     utilization: pageCount ? Math.min(1, usedArea / (availableWidth * availableHeight * pageCount)) : 0,
   };
 }
