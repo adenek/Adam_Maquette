@@ -1,5 +1,6 @@
 /** Browser-only image operations. All coordinates are source-image pixels. */
 import { estimateBackground } from './matting.js';
+import { MAX_REFERENCE_EDGE, MAX_REFERENCE_URL } from './references.js';
 
 export function loadImage(source) {
   return new Promise((resolve, reject) => {
@@ -35,6 +36,32 @@ function canvasOf(width, height) {
   const context = canvas.getContext('2d', { willReadFrequently: true });
   if (!context) throw new Error('Your browser could not create an image canvas.');
   return { canvas, context };
+}
+
+export async function openImageFile(file) {
+  if (!/^image\/(png|jpeg|webp|bmp)$/.test(file.type)) throw new Error('Choose a PNG, JPG, WebP or BMP image.');
+  if (file.size > 25 * 1024 * 1024) throw new Error('Choose an image smaller than 25 MB.');
+  const url = await readFile(file);
+  const image = await loadImage(url);
+  if (image.width * image.height > 24_000_000) throw new Error('Please use an image under 24 megapixels.');
+  return { url, image };
+}
+
+export async function referenceImage(file) {
+  const { image } = await openImageFile(file);
+  // Keep fine lines and transparency lossless. Reduce noisy photographs further if needed.
+  let scale = Math.min(1, MAX_REFERENCE_EDGE / Math.max(image.width, image.height));
+  while (true) {
+    const width = Math.max(1, Math.round(image.width * scale));
+    const height = Math.max(1, Math.round(image.height * scale));
+    const { canvas, context } = canvasOf(width, height);
+    context.imageSmoothingQuality = 'high';
+    context.drawImage(image, 0, 0, width, height);
+    const url = canvas.toDataURL('image/png');
+    if (!url.startsWith('data:image/png;base64,')) throw new Error('Could not prepare the reference image.');
+    if (url.length <= MAX_REFERENCE_URL) return url;
+    scale *= 0.9 * Math.sqrt(MAX_REFERENCE_URL / url.length);
+  }
 }
 
 /** Transparent PNG artwork already has its own backing mask. */

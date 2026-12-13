@@ -1,5 +1,5 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
-import { Check, ChevronDown, ChevronUp, Crop, Maximize, Move, RotateCcw, X } from 'lucide-react';
+import { ArrowRight, Crop, Maximize, Move, RotateCcw, X } from 'lucide-react';
 import { normalizeCropBox as normalizedBox, updateCropDrag } from '../lib/crop.js';
 
 const clamp = (value, minimum, maximum) => Math.max(minimum, Math.min(maximum, value));
@@ -19,12 +19,12 @@ function PixelField({ label, value, max, onChange, disabled }) {
   return <label className="crop-pixel-field"><span>{label}</span><div><input aria-label={`Crop ${label.toLowerCase()}`} type="number" min={label === 'Width' || label === 'Height' ? 1 : 0} max={max} step="1" value={draft} disabled={disabled} onFocus={() => { active.current = true; }} onChange={event => setDraft(event.target.value)} onBlur={commit} onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); event.stopPropagation(); event.currentTarget.blur(); } }}/><small>px</small></div></label>;
 }
 
-export default function CropDialog({ image, name, onApply, onKeepOriginal, onCancel, busy = false, isUploaded = true }) {
+export default function CropDialog({ image, name, onApply, onCancel, busy = false, isUploaded = true }) {
   const width = image.naturalWidth || image.width;
   const height = image.naturalHeight || image.height;
   const [box, setBox] = useState({ x: 0, y: 0, width, height });
+  const trimmed = box.width !== width || box.height !== height;
   const [mode, setMode] = useState('draw');
-  const [collapsed, setCollapsed] = useState(false);
   const [size, setSize] = useState({ width: 600, height: 500 });
   const stage = useRef(null);
   const dialog = useRef(null);
@@ -46,7 +46,7 @@ export default function CropDialog({ image, name, onApply, onKeepOriginal, onCan
     const element = stage.current;
     if (!element) return;
     function resize() {
-      setSize({ width: Math.max(50, element.clientWidth - 48), height: Math.max(50, element.clientHeight - 48) });
+      setSize({ width: Math.max(50, element.clientWidth - 80), height: Math.max(50, element.clientHeight - 100) });
     }
     const observer = new ResizeObserver(resize); observer.observe(element); resize();
     return () => observer.disconnect();
@@ -103,7 +103,10 @@ export default function CropDialog({ image, name, onApply, onKeepOriginal, onCan
 
   return <div className="modal-backdrop crop-backdrop">
     <div ref={dialog} className="crop-dialog" role="dialog" aria-modal="true" aria-label="Crop picture" tabIndex={-1}>
-      <header className="crop-dialog-header"><span className="crop-heading-icon"><Crop size={20}/></span><div><h2>Crop your picture</h2><p>{name} <span>·</span> {width} × {height} px</p></div><span className="crop-header-note">{isUploaded ? 'TRIM BEFORE YOU START' : 'KEEP THE PART YOU NEED'}</span><button className="icon-button" aria-label="Cancel crop" title="Cancel crop" disabled={busy} onClick={onCancel}><X size={20}/></button></header>
+      <header className="crop-dialog-header">
+        <Crop size={21}/><strong>{name}</strong><span>{width} × {height} px</span>
+        <button className="icon-button" aria-label="Cancel crop" title="Cancel crop" disabled={busy} onClick={onCancel}><X size={20}/></button>
+      </header>
       <div className="crop-dialog-body">
         <div ref={stage} className="crop-image-stage">
           <div className="crop-image-frame" style={{ width: width * fit, height: height * fit }}>
@@ -118,19 +121,31 @@ export default function CropDialog({ image, name, onApply, onKeepOriginal, onCan
           </div>
           <div className="crop-stage-hint">{mode === 'draw' ? 'Drag to select the area to keep' : 'Drag inside to move · drag a handle to resize'}</div>
         </div>
-        <aside className={`crop-toolbox ${collapsed ? 'collapsed' : ''}`}>
-          <button className="crop-toolbox-heading" aria-expanded={!collapsed} aria-label={collapsed ? 'Expand crop tools' : 'Collapse crop tools'} onClick={() => setCollapsed(previous => !previous)}><span><Crop size={15}/>Crop tools</span>{collapsed ? <ChevronDown size={16}/> : <ChevronUp size={16}/>}</button>
-          {!collapsed && <div className="crop-toolbox-content">
-            {!isUploaded && <p className="crop-existing-note">Cropping resets measurements and decal selections. You can restore the uncropped picture in step 1.</p>}
-            <div className="crop-mode-buttons"><button className={mode === 'draw' ? 'active' : ''} disabled={busy} onClick={() => setMode('draw')}><Crop size={14}/>Draw</button><button className={mode === 'move' ? 'active' : ''} disabled={busy} onClick={() => setMode('move')}><Move size={14}/>Move</button></div>
+        <aside className="setup-card">
+          <div className="setup-content">
+            <h1>Crop image</h1>
+            <div className="setup-switch" role="group" aria-label="Crop tool">
+              <button aria-pressed={mode === 'draw'} disabled={busy} onClick={() => setMode('draw')}><Crop size={16}/>Draw</button>
+              <button aria-pressed={mode === 'move'} disabled={busy} onClick={() => setMode('move')}><Move size={16}/>Move</button>
+            </div>
+            <p>{isUploaded ? 'Trim the edges or keep the full image. You’ll set the real size next.' : 'Cropping resets measurements and decal selections. You can restore the original in Image setup.'}</p>
             <div className="crop-live-preview checker"><svg width="100%" height="100%" viewBox={`${box.x} ${box.y} ${box.width} ${box.height}`} preserveAspectRatio="xMidYMid meet" aria-label="Live crop preview"><defs><clipPath id={`${maskId}-preview`}><rect {...box}/></clipPath></defs><image href={image.src} width={width} height={height} clipPath={`url(#${maskId}-preview)`}/></svg></div>
-            <div className="crop-selection-dimensions" aria-live="polite">{box.width} × {box.height} px</div>
+            <div className="crop-selection-dimensions">
+              <span aria-live="polite">{box.width} × {box.height} px</span>
+              <button className="text-button" disabled={busy || !trimmed} onClick={reset}><RotateCcw size={14}/>Reset selection</button>
+            </div>
             <div className="crop-pixel-grid"><PixelField label="X" value={box.x} max={width - 1} disabled={busy} onChange={value => editBox('x', value)}/><PixelField label="Y" value={box.y} max={height - 1} disabled={busy} onChange={value => editBox('y', value)}/><PixelField label="Width" value={box.width} max={width - box.x} disabled={busy} onChange={value => editBox('width', value)}/><PixelField label="Height" value={box.height} max={height - box.y} disabled={busy} onChange={value => editBox('height', value)}/></div>
-            <button className="button outline full" disabled={busy} onClick={reset}><RotateCcw size={14}/>Reset selection</button>
-          </div>}
+          </div>
+          <footer className="setup-footer">
+            <div className="setup-actions">
+              <button className="button outline" disabled={busy} onClick={onCancel}>Cancel</button>
+              <button className="button primary" disabled={busy || (!isUploaded && !trimmed)} onClick={() => onApply(box)}>
+                {isUploaded && !trimmed ? <><Maximize size={15}/>Use full image</> : <>Crop &amp; continue<ArrowRight size={16}/></>}
+              </button>
+            </div>
+          </footer>
         </aside>
       </div>
-      <footer className="crop-dialog-footer"><div><Check size={14}/><span>Keep {Math.round(box.width * box.height / (width * height) * 100)}% of the image · original pixels stay sharp</span></div><button className="button quiet" disabled={busy} onClick={onCancel}>Cancel</button><button className="button outline" disabled={busy} onClick={onKeepOriginal}><Maximize size={15}/>Use full image</button><button className="button primary" disabled={busy} onClick={() => onApply(box)}><Crop size={15}/>{busy ? 'Cropping…' : 'Crop & continue'}</button></footer>
     </div>
   </div>;
 }

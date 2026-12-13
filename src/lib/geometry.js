@@ -41,9 +41,23 @@ function contains(outer, inner) {
     && inner.y + inner.height <= outer.y + outer.height + EPSILON;
 }
 
-function intersects(a, b) {
-  return a.x < b.x + b.width - EPSILON && a.x + a.width > b.x + EPSILON
-    && a.y < b.y + b.height - EPSILON && a.y + a.height > b.y + EPSILON;
+export function intersects(a, b, gap = 0) {
+  return a.x < b.x + b.width + gap - EPSILON && b.x < a.x + a.width + gap - EPSILON
+    && a.y < b.y + b.height + gap - EPSILON && b.y < a.y + a.height + gap - EPSILON;
+}
+
+// Check final, rotated footprints independently of how the layout was created.
+export function spacingProblem(placements, gap = 0) {
+  const sorted = placements.toSorted((a, b) => a.page - b.page || a.y - b.y);
+  for (let i = 0; i < sorted.length; i++) {
+    const a = sorted[i];
+    for (let j = i + 1; j < sorted.length; j++) {
+      const b = sorted[j];
+      if (b.page !== a.page || b.y >= a.y + a.height + gap) break;
+      if (intersects(a, b, gap)) return 'Decals overlap or need more cutting space on sheet ' + (a.page + 1) + '.';
+    }
+  }
+  return '';
 }
 
 // MaxRects free rectangles may overlap each other. Every occupied rectangle is
@@ -87,7 +101,7 @@ function isBetter(score, existing) {
   return false;
 }
 
-function bestFit(pages, item, gap, allowRotation) {
+function bestFit(pages, item, gap, allowRotation, fillRows) {
   let best = null;
   const orientations = [{ width: item.width, height: item.height, rotation: 0 }];
   if (allowRotation && Math.abs(item.width - item.height) > EPSILON) {
@@ -101,7 +115,7 @@ function bestFit(pages, item, gap, allowRotation) {
         if (paddedWidth > free.width + EPSILON || paddedHeight > free.height + EPSILON) return;
         const remainingWidth = Math.max(0, free.width - paddedWidth);
         const remainingHeight = Math.max(0, free.height - paddedHeight);
-        const score = [
+        const score = fillRows ? [pageIndex, free.y + paddedHeight, free.x, orientation.rotation] : [
           Math.min(remainingWidth, remainingHeight),
           Math.max(remainingWidth, remainingHeight),
           pageIndex, free.y, free.x, orientation.rotation,
@@ -158,16 +172,35 @@ export function packItems(items, pageSize, options = {}) {
       width, height, itemIndex, copyIndex,
     }));
   });
-  instances.sort((a, b) => (
-    b.width * b.height - a.width * a.height
-      || Math.max(b.width, b.height) - Math.max(a.width, a.height)
-      || a.itemIndex - b.itemIndex || a.copyIndex - b.copyIndex
-  ));
+  const byArea = (a, b) => b.width * b.height - a.width * a.height;
+  const bySide = (a, b) => Math.max(b.width, b.height) - Math.max(a.width, a.height);
+  const byIndex = (a, b) => a.itemIndex - b.itemIndex || a.copyIndex - b.copyIndex;
+  instances.sort((a, b) => byArea(a, b) || bySide(a, b) || byIndex(a, b));
+  const run = fillRows => packPass(instances, options.fixedPlacements ?? [], availableWidth, availableHeight,
+    margin, gap, allowRotation, fillRows);
+  let best = run(false);
+  // Long strips often get stranded by area-first packing. Try them first too,
+  // preferring fewer sheets and then more uncut paper below the artwork.
+  if (instances.length > 1 && instances.length <= 500 && !best.unplaced.length) {
+    const score = result => {
+      const heights = new Map();
+      for (const p of result.placements) heights.set(p.page, Math.max(heights.get(p.page) ?? 0, p.y + p.height));
+      return [heights.size, [...heights.values()].reduce((sum, h) => sum + h, 0), result.pageCount];
+    };
+    instances.sort((a, b) => bySide(a, b) || byArea(a, b) || byIndex(a, b));
+    for (const fillRows of [false, true]) {
+      const candidate = run(fillRows);
+      if (isBetter(score(candidate), score(best))) best = candidate;
+    }
+  }
+  return best;
+}
 
+function packPass(instances, fixedPlacements, availableWidth, availableHeight, margin, gap, allowRotation, fillRows) {
   // The trailing gap can extend past the page edge, so a decal can end at the margin.
   const newPage = () => ({ free: [{ x: 0, y: 0, width: availableWidth + gap, height: availableHeight + gap }] });
   const pages = [];
-  const placements = [...(options.fixedPlacements ?? [])];
+  const placements = [...fixedPlacements];
   const unplaced = [];
   let usedArea = 0;
   // Fixed placements are already checked against the margins by the source layout.
@@ -192,10 +225,10 @@ export function packItems(items, pageSize, options = {}) {
       });
       continue;
     }
-    let fit = bestFit(pages, item, gap, allowRotation);
+    let fit = bestFit(pages, item, gap, allowRotation, fillRows);
     if (!fit) {
       pages.push(newPage());
-      fit = bestFit(pages, item, gap, allowRotation);
+      fit = bestFit(pages, item, gap, allowRotation, fillRows);
     }
     occupy(pages[fit.pageIndex], {
       x: fit.x, y: fit.y, width: fit.paddedWidth, height: fit.paddedHeight,

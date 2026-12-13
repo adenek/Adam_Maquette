@@ -24,21 +24,25 @@ Keep your saved `.decal.json` files in Documents or another personal folder. Ope
 
 ## Connect to OpenAI
 
-Open **Settings**, enter your OpenAI API key and choose **Save settings**. You can reopen Settings and use **Test connection** to check model access without sending a picture. Windows encrypts the saved key for your account. Projects never include the key. To replace or remove it, use Settings.
+Open **Settings** and paste your OpenAI API key. The first key saves automatically. If you type it, press **Enter** or leave the field to finish. Windows encrypts the key for your account. All browsers using Decal Studio on this computer under that account share the key across projects and restarts. Project files never include it.
+
+Choose **Test connection** to check the saved key without sending a picture. To change it, enter a new key and choose **Test & replace key**. If the check fails, the previous key stays saved. You can also use **Save settings** to replace it without testing. **Remove saved key** removes it for all browsers and projects.
 
 Decal Studio uses GPT-6.1 Terra for all analysis and rebuilding, including batches. Older model preferences are ignored. Under **Reasoning**, choose **Low**, **Medium** (default) or **High**. Click **Save settings** to apply your choice. Leave the key field blank to keep your saved key.
 
-Each **Analyse decal** request sends the selected crop from the original picture to OpenAI. **Confirm & rebuild** sends that crop again with your reviewed design and lettering. API charges may apply to each request. The app requests `store: false` for both stages.
+Each **Analyse decal** request sends the selected crop and any reference images attached to that decal to OpenAI. **Confirm & rebuild** sends those images with your reviewed design and lettering. API charges may apply to each request. The app requests `store: false` for both stages.
 
 ## Prepare a decal sheet
 
-### 1. Crop & real size
+### Image setup
 
-Choose **Upload image** or drop an image into the workspace. Drag a crop and choose **Crop & continue**, or choose **Use full image**. Use **Crop picture** to recrop. Cropping resets measurements and selections. **Restore uncropped picture** restores the previous picture and its work.
+The dark setup screen shows the source image on the left and its controls on the right. Choose **Upload image** or drop an image into the workspace. Choose **Use full image** or drag a crop and choose **Crop & continue**. Use **Crop** beside the filename to recrop. Cropping resets measurements and selections. **Restore uncropped picture** restores the previous picture and its work.
 
-Draw a rectangle around a known feature or choose **Use whole image as reference**. Enter the actual width or height in millimetres. **Apply measurement & continue** sets the scale for every decal and opens step 2. Changing the measurement updates existing decals.
+Choose **Draw area** and drag a rectangle around a known feature, or choose **Whole image**. Enter the actual width or height in millimetres. The guides around the image show the calculated print size. **Continue to decals** sets the scale for every decal and opens the light editor. Projects with a saved measurement skip setup.
 
-### 2. Decal creation
+To adjust the scale later, choose **Image setup** in the header. **Apply changes** updates existing decals and returns to the tab you were using. **Cancel** discards measurement edits.
+
+### 1. Decal creation
 
 Draw around each complete marking, including its letters and dashes. **Auto-detect** suggests regions. Both methods keep the original crop, including its background. Select a decal to review it in **Detail & rebuild**. Manually drawn decals start checked for printing. Detected candidates start unchecked.
 
@@ -46,9 +50,25 @@ Drag any corner or edge handle on a selected zone to resize it. This replaces th
 
 In the list, **Shift-click** selects a range and **Ctrl-click** toggles individual rows. On the picture, use the selection arrow and drag a box around several regions. Shift adds to the selection and Ctrl toggles it. Use **Add selected to print**, **Remove from print**, or **Delete selected** to update the group in one step.
 
-**Analyse selected** sends only the selected crops for analysis after you confirm the request count. Choose each decal to review its saved design and lettering. You can also enable automatic rebuilding in the same dialog. Each analysis or rebuild may incur API charges.
+**Analyse selected** sends the selected crops and their attached references for analysis after you confirm the request count. Choose each decal to review its saved design and lettering. You can also enable automatic rebuilding in the same dialog. Each analysis or rebuild may incur API charges.
 
-Use **Rebuild all decals** to process multiple regions. Check the count and estimated maximum requests before starting. The batch includes unchecked regions by default and skips existing artwork. You can limit it to checked decals or opt to replace existing rebuilds. The app uses saved or currently edited design details when available and accepts automatic analysis for the rest. Each new analysis and rebuild sends a crop to OpenAI and may incur charges. Cancelling keeps completed results. **Undo** reverses the batch. Review the results before printing.
+Use **Rebuild all decals** to process multiple regions. Check the count and estimated maximum requests before starting. The batch includes unchecked regions by default and skips existing artwork. You can limit it to checked decals or opt to replace existing rebuilds. The app uses saved or currently edited design details when available and accepts automatic analysis for the rest. Each request sends one crop and its attached references to OpenAI and may incur charges. Cancelling keeps completed results. **Undo** reverses the batch. Review the results before printing.
+
+#### Image references
+
+Select a decal. In **Detail & rebuild → Image references**, choose **Add images** or drop up to four PNG, JPEG, WebP or BMP photos of the marking on the real object into the dashed area. A close-up helps with fine lines and small lettering. For a curved surface, try photos from different angles so each part is clear in at least one view. Click a thumbnail to compare it with the original crop. Use **×** to remove a reference.
+
+The model looks for the same marking in each photo and uses it to clarify details in the original crop. It is instructed to keep the decal flat, preserve the original layout and colours, and leave out perspective distortion, surface curvature, reflections, wear and nearby markings. Your confirmed lettering takes priority.
+
+Adding or removing photos leaves existing artwork and review fields intact. Choose **Analyse again** to refresh the reading, or **Confirm & rebuild** to use the current references with your corrections.
+
+The app stores resized copies in the project and sends them only when you analyse or rebuild that decal. References never appear on the print sheet or in SVG, PNG or PDF exports. Large images are reduced to at most 1,536 pixels on the longest side and 3 MB per embedded image. The project size limit is 80 MB.
+
+#### Decal color
+
+Select one decal in **Detail & rebuild** or **Print preparation**. Under **Decal color**, click the color picker, enter a six-digit hex value, or use the eyedropper to sample the screen in supported browsers. You can also choose a color before rebuilding.
+
+For multicolor artwork, choose **All** or select one original color to change. A split swatch shows the original and new colors. **Reset** restores all original colors. Changes apply to every copy and carry through to saved projects and SVG, PNG and PDF exports. The source picture stays unchanged.
 
 #### Background processing
 
@@ -56,7 +76,7 @@ You can switch decals, draw new regions, change print settings or use other apps
 
 Use **Cancel** or **Cancel batch** in the left panel to stop the active job. To cancel a waiting job, select its decal and use the cancel button in **Detail & rebuild**. A batch applies its completed results together when it finishes or is cancelled. Requests already sent may still be billed. Resizing or deleting a decal discards its pending result. Replacing the source image or opening another project clears the queue. Saved projects contain applied results, so save again after processing finishes.
 
-### 3. Print preparation
+### 2. Print preparation
 
 Check the decals to include and rebuild or uncheck any unfinished selections. Choose paper size, margin and film. Decals start at their calibrated positions. Select a decal to edit size, **Print X**, **Print Y** and copies. Extra copies start on separate sheets and can be moved independently.
 
@@ -64,7 +84,11 @@ Drag a decal to place it. Drag a box on the sheet to select several, Shift-click
 
 In the print preview, select one or more decals on the sheet and press **Ctrl+C** to copy them. Press **Ctrl+V** to paste on the current sheet. If the selection needs more space, the app adds a sheet. **Delete** removes the selected print copies and keeps the source artwork. These shortcuts also work in PDF Composer’s **Print** tab.
 
-If decals fall outside the print area, choose **Pack outside decals**. Set the cutting gap and choose whether to allow 90° rotation. Packing keeps the other decals fixed, reserves space for the optional test square and adds sheets as needed. Oversized decals stay at their original size and must be adjusted or excluded before export. **Undo** reverses packing or a group move in one step.
+Set the cutting gap and choose whether to allow 90° rotation. In **Paper & export**, turn on **Auto-repack on changes** to fit copies together as you change the decals, quantities, paper or spacing. Turn it off or drag a decal to keep the packed positions and resume manual placement. **Repack all** rearranges the sheet once. If a copy cannot fit, adjust the settings before exporting.
+
+The app checks the full rectangular bounds of each decal, including transparent edges. Export is disabled if any copies overlap or lack cutting space. A gap of zero allows edges to touch.
+
+To keep placed decals fixed, choose **Pack outside decals** when decals fall outside the print area. Both options preserve printed sizes, reserve space for the optional test square and add sheets as needed. **Undo** reverses packing or a group move in one step.
 
 **Export print PDF** saves all sheets. **Export HD PNG** saves the current sheet with a transparent background at 600 dpi, up to 100 megapixels. You can also save the current sheet as SVG. Print at **Actual size / 100%**, with **Fit to page disabled**. Check the 10 mm test square on plain paper before using decal film.
 
@@ -74,11 +98,13 @@ Open **PDF Composer** from the top toolbar. It runs locally and works independen
 
 1. Choose **Import PDFs** or drop multiple PDFs into the composer. Newly imported decals start selected. Check each page in **Sources**. New Decal Studio PDFs carry exact decal boundaries. Older files use visual detection, which can miss marks, split lettering or combine neighbours. Use **Delete regions** and **Draw region** to correct the selection. Leave out unwanted labels and test squares.
 2. Choose **Select all** or press **Ctrl+A** for every source decal. **Select PDF** and **Select page** limit selection to one file or page. Ctrl-click toggles, Shift-click selects a list range, and dragging a box selects several decals. The **Print** tab has its own selection of placed copies.
-3. Set paper size, margin, cutting gap and copies. **Auto-arrange** in Sources adds the selection and packs all unlocked copies. **Add selected** keeps existing copies in place. **Keep source positions** starts a separate sheet for each source page and groups the selected decals at their original coordinates. To include an entire page with its margins, choose **Select whole page as one region**, match its paper dimensions, set the margin to zero and disable the extra test square.
-4. In **Print**, drag to move, rotate, duplicate, group or lock copies. **Auto-arrange** here only repacks existing copies. To change quantities, select decals in **Sources**, enter the desired number and choose **Set total**. Use **Undo** or **Redo** to review changes.
+3. Set paper size, margin, cutting gap and copies. **Auto-arrange** in **Sources** adds the selection and packs all unlocked copies. New compositions have **Auto-repack on changes** enabled. Paper, spacing and quantity changes repack the unlocked decals. Turn this off to use **Add selected** while keeping existing copies in place.
+4. In **Print**, **Auto-arrange** repacks existing copies without adding any. Lock decals to keep their positions. Groups move as a unit, so use **Ungroup** to pack their members separately. To change quantities, select decals in **Sources**, enter the desired number and choose **Set total**. **Undo** reverses an edit and its resulting repack together.
 5. **Export combined PDF** saves the occupied sheets as one PDF. Print at **Actual size / 100%**, disable **Fit to page** and measure the optional 10 mm square. If a decal cannot fit, adjust the paper or margins. The composer never shrinks the artwork.
 
-**Save composition** embeds the original PDFs and layout in a separate `.composition.json` file. Use **Open composition** to resume. Returning to Studio keeps the composition until you reload or close the app.
+**Keep source positions** turns off auto-repacking and groups decals at their original coordinates on a separate sheet per source page. To include an entire page with its margins, choose **Select whole page as one region**, match its paper dimensions, set the margin to zero and disable the extra test square.
+
+**Save composition** embeds the original PDFs and layout in a separate `.composition.json` file. Use **Open composition** to resume. Older compositions open with automatic repacking off. Returning to Studio keeps the composition until you reload or close the app.
 
 Use unlocked PDFs with the artwork in the page content. Annotations and form widgets are excluded. Export clips the original page artwork, so content outside a selected region can still exist in the file. Do not rely on cropping to remove confidential information. The composer accepts up to 100 source pages and 100 MB of PDFs, with up to 2,000 printed copies across 100 sheets.
 

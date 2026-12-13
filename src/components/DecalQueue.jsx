@@ -90,7 +90,7 @@ export default function DecalQueue({ queue }) {
       <div className="queue-line">
         <LoaderCircle size={15} className="spin"/>
         <strong role="status">{progress ? `${progress.stage} ${progress.name}` : 'Starting…'}</strong>
-        <button className="text-button" onClick={() => queue.cancel(active)}>
+        <button type="button" className="text-button" onClick={() => queue.cancel(active)}>
           {active.plan.length > 1 ? 'Cancel batch' : 'Cancel'}
         </button>
       </div>
@@ -99,7 +99,7 @@ export default function DecalQueue({ queue }) {
       <span>{(progress?.completed ?? 0) + 1} of {active.plan.length}{queued > 0 && ` · ${queued} queued`} · Keep this tab open</span>
     </>}
     {!!failures.length && <div className="queue-errors" role="alert">
-      <button className="icon-button" aria-label="Dismiss processing errors" onClick={queue.clearFailures}><X size={15}/></button>
+      <button type="button" className="icon-button" aria-label="Dismiss processing errors" onClick={queue.clearFailures}><X size={15}/></button>
       {failures.map(({ name, message }, i) => <p key={i}>{name} — {message}</p>)}
     </div>}
   </section>;

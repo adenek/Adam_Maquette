@@ -1,5 +1,7 @@
 /** Validate saved files before their values enter the editor or exported SVG. */
 import { validateDashSettings } from './rebuild.js';
+import { isHexColor } from './artwork.js';
+import { validReferences, MAX_REFERENCES } from './references.js';
 const MAX_DATA_URL = 40 * 1024 * 1024;
 const MAX_SVG = 25 * 1024 * 1024;
 const SVG_TAGS = new Set(['svg', 'g', 'path', 'rect', 'circle', 'ellipse', 'line', 'polyline', 'polygon', 'defs', 'clippath', 'title', 'desc']);
@@ -68,6 +70,15 @@ function vector(value, label) {
   return value;
 }
 
+function decalColors(value, label) {
+  const overrides = {};
+  for (const [ink, color] of Object.entries(object(value, label))) {
+    if ((ink !== 'all' && !isHexColor(ink)) || !isHexColor(color)) fail(`${label} must use six-digit hex colours.`);
+    overrides[ink.toLowerCase()] = color.toLowerCase();
+  }
+  return overrides;
+}
+
 function reconstruction(value, region, svg, label) {
   if (value === undefined || value === null) return undefined;
   const raw = object(value, `${label} reconstruction`);
@@ -85,7 +96,7 @@ function reconstruction(value, region, svg, label) {
     catch (error) { fail(`${label}: ${error.message}`); }
   }
   const color = settings.color === undefined ? '#000000' : settings.color;
-  if (typeof color !== 'string' || !/^#[0-9a-f]{6}$/i.test(color)) fail(`${label} text colour must be a six-digit hex colour.`);
+  if (!isHexColor(color)) fail(`${label} text colour must be a six-digit hex colour.`);
   if (typeof settings.text === 'string' && settings.text.split(/\r?\n/).length > 30) fail(`${label} rebuilt text must have at most 30 lines.`);
   if (kind === 'characters') {
     return { kind, settings: {
@@ -166,11 +177,16 @@ export function validateProject(raw) {
     const region = box(item.box, `Decal ${index + 1} region`);
     const svg = vector(item.svg, `Decal ${index + 1} vector`);
     const rebuilt = reconstruction(item.reconstruction, region, svg, `Decal ${index + 1}`);
+    if (item.references !== undefined && !validReferences(item.references)) {
+      fail(`Decal ${index + 1} accepts up to ${MAX_REFERENCES} embedded PNG reference images of up to 3 MB each.`);
+    }
     return {
       id, name: text(item.name, `Decal ${String(index + 1).padStart(2, '0')}`, 160, `Decal ${index + 1} name`),
       box: region,
       image: imageUrl(item.image, true, `Decal ${index + 1} image`),
+      ...(item.references?.length ? { references: item.references } : {}),
       svg,
+      ...(item.colorOverrides === undefined ? {} : { colorOverrides: decalColors(item.colorOverrides, `Decal ${index + 1} colours`) }),
       ...(rebuilt ? { reconstruction: rebuilt } : {}),
       ...(item.analysis === undefined ? {} : { analysis: analysis(item.analysis, `Decal ${index + 1} analysis`) }),
       scale: positive(item.scale, 1, 10000, `Decal ${index + 1} size multiplier`),
@@ -204,6 +220,7 @@ export function validateProject(raw) {
       margin: number(packing.margin, 5, 0, 100, 'Page margin'),
       gap: number(packing.gap, 2, 0, 50, 'Cutting gap'),
       allowRotation: boolean(packing.allowRotation, true, 'Allow rotation'),
+      ...(boolean(packing.autoRepack, false, 'Auto-repack') && { autoRepack: true }),
     },
     paper: choice(raw.paper, 'clear', ['clear', 'white'], 'Decal paper'),
     testSquare: boolean(raw.testSquare, true, 'Calibration square'),

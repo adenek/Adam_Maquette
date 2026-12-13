@@ -10,7 +10,7 @@ export function VisionModel({ settings }) {
 
 export async function visionApi(route, body, signal) {
   const response = await fetch('/api/vision/' + route, {
-    method: body ? 'POST' : 'GET', signal, cache: 'no-store',
+    method: body ? 'POST' : 'GET', signal, cache: 'no-store', keepalive: route === 'settings' && !!body,
     headers: body ? { 'Content-Type': 'application/json' } : {},
     body: body && JSON.stringify(body),
   });
@@ -33,7 +33,19 @@ export function VisionSettings({ settings, onSave, onClose }) {
   const [update, setUpdate] = useState(null);
   useEffect(() => { dialog.current.showModal(); }, []);
   const configured = settings?.configured;
+  const newKey = key.trim();
   const locked = !!job;
+  function changeKey(event) {
+    const value = event.target.value;
+    setKey(value); setError(''); setMessage(''); setRemove(false);
+    // Pasting supplies the entire key. For typing, wait for Enter or focus to leave the field.
+    if (!configured && !key && value.trim().length >= 12) submit('auto', value.trim());
+  }
+  function closeSettings() {
+    if (locked) return;
+    if (!configured && newKey && !error) submit('autoClose');
+    else onClose();
+  }
   async function updateApp() {
     const revision = update?.status === 'available' ? update.revision : undefined;
     setJob(revision ? 'install' : 'check');
@@ -51,22 +63,32 @@ export function VisionSettings({ settings, onSave, onClose }) {
       setUpdate({ error: e.message || 'Update failed. Please try again.' });
     } finally { setJob(''); }
   }
-  async function submit(action) {
+  async function submit(action, apiKey = newKey) {
     setError(''); setMessage(''); setJob(action);
     try {
-      const credentials = key.trim() ? { apiKey: key.trim() } : {};
-      const result = action === 'test'
-        ? await visionApi('test', credentials)
-        : await visionApi('settings', action === 'remove' ? { removeKey: true } : { ...credentials, effort });
-      if (action === 'test') setMessage(`This key can access ${modelLabel}.`);
-      else { setKey(''); onSave(result, action); onClose(); }
+      if (action === 'test') {
+        const result = await visionApi('test', newKey ? { apiKey: newKey, saveKey: true } : {});
+        if (newKey) {
+          if (!result.settings?.configured) throw new Error('Connection succeeded. Choose Save settings to keep this key.');
+          setKey('');
+          onSave(result.settings, action);
+        }
+        setMessage(`The saved key can access ${modelLabel}.`);
+        return;
+      }
+      const auto = action === 'auto' || action === 'autoClose';
+      const body = auto ? { apiKey, onlyIfMissing: true }
+        : action === 'remove' ? { removeKey: true } : { apiKey: apiKey || undefined, effort };
+      const result = await visionApi('settings', body);
+      setKey(''); onSave(result, action);
+      if (action !== 'auto') onClose();
     } catch (e) { setError(e.message); }
     finally { setJob(''); }
   }
   return <dialog className="vision-settings" ref={dialog} onCancel={event => {
-    event.preventDefault(); if (!locked) onClose();
+    event.preventDefault(); closeSettings();
   }} aria-labelledby="vision-title">
-    <button className="icon-button vision-close" disabled={locked} onClick={onClose} aria-label="Close settings"><X size={18}/></button>
+    <button className="icon-button vision-close" disabled={locked} onClick={closeSettings} aria-label="Close settings"><X size={18}/></button>
     <div className="vision-heading"><KeyRound size={20}/><h2 id="vision-title">Settings</h2></div>
     <div className="vision-model">
       <span>Model<strong>{modelLabel}</strong></span>
@@ -82,15 +104,21 @@ export function VisionSettings({ settings, onSave, onClose }) {
     <label className="vision-field">OpenAI API key
       <input type="password" value={key} autoComplete="new-password" spellCheck={false} disabled={locked}
         placeholder={configured ? 'Key saved · enter a new key to replace it' : 'Paste your API key'}
-        onChange={event => { setKey(event.target.value); setError(''); setMessage(''); setRemove(false); }}/>
+        onChange={changeKey}
+        onKeyDown={event => { if (event.key === 'Enter' && !configured && newKey) submit('auto'); }}
+        onBlur={event => {
+          if (!locked && !configured && newKey && !error && !event.relatedTarget?.closest('button')) submit('auto');
+        }}/>
     </label>
-    <p>Windows encrypts the key for this user account. Saved projects never include it.</p>
-    <p>Analyse sends the selected crop to OpenAI. Rebuild sends it again with the reviewed description and lettering. API charges may apply.</p>
+    <p role="status">{job.startsWith('auto') ? 'Saving key…' : configured ? 'Key saved for all browsers and projects on this Windows account.' : 'Your first key saves automatically for all browsers and projects on this Windows account.'} Windows encrypts the key and keeps it out of project files.</p>
+    <p>Analysis and rebuilding send the selected crop and any attached reference images to OpenAI. Rebuilding also sends your reviewed description and lettering. API charges may apply.</p>
     {configured && <button className="text-button vision-remove" disabled={locked} onClick={() => remove ? submit('remove') : setRemove(true)}>{remove ? 'Confirm removal of saved key' : 'Remove saved key'}</button>}
     {error || settings?.error ? <p role="alert">{error || settings.error}</p> : message && <p role="status">{message}</p>}
     <div className="vision-actions">
-      <button className="button outline" disabled={locked || (!key.trim() && !configured)} onClick={() => submit('test')}>{job === 'test' ? 'Checking…' : 'Test connection'}</button>
-      <button className="button primary" disabled={locked || (!key.trim() && effort === savedEffort)} onClick={() => submit('save')}>{job === 'save' ? 'Saving…' : 'Save settings'}</button>
+      <button className="button outline" disabled={locked || (!newKey && !configured)} onClick={() => submit('test')}>
+        {job === 'test' ? 'Checking…' : !newKey ? 'Test connection' : configured ? 'Test & replace key' : 'Test & save key'}
+      </button>
+      <button className="button primary" disabled={locked || (!newKey && effort === savedEffort)} onClick={() => submit('save')}>{job === 'save' ? 'Saving…' : 'Save settings'}</button>
     </div>
     <section className="app-update" aria-label="App updates">
       <strong>Decal Studio updates</strong>
@@ -153,7 +181,7 @@ export function VisionRebuild({ ref, item, settings, onSettings, disabled, pendi
             {review && <button type="button" className="button primary" disabled={locked || (graphicsOnly ? !review.description.trim() : !review.lettering.trim())}
               onClick={() => onStart([{ item, design }], false)}><Sparkles size={14}/>Confirm &amp; rebuild</button>}
         </div>}
-      <p className="vision-disclosure">Rebuilds apply automatically. Each analysis or rebuild sends the crop to OpenAI and may incur charges.</p>
+      <p className="vision-disclosure">Rebuilds apply automatically. Each analysis or rebuild sends the crop{item.references?.length ? ' and its reference images' : ''} to OpenAI and may incur charges.</p>
     </>}
   </div>;
 }

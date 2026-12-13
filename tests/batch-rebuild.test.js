@@ -16,9 +16,29 @@ test('background results tolerate print changes but reject deleted, resized or r
   assert.ok(matchesRequest(original, { ...original, included: false, quantity: 3, scale: 2, name: 'Renamed' }));
   assert.equal(matchesRequest(original, undefined), false);
   for (const change of [{ id: 'new' }, { box: { ...original.box, x: 2 } }, { image: 'new crop' },
-    { analysis: saved }, { reconstruction: null }, { svg: 'new art' }]) {
+    { references: ['new reference'] }, { analysis: saved }, { reconstruction: null }, { svg: 'new art' }]) {
     assert.equal(matchesRequest(original, { ...original, ...change }), false);
   }
+});
+
+test('references stay with their own crop for both stages and reviewed rebuilds', async () => {
+  const plan = planRebuild([
+    { ...items[0], references: ['close-up', 'side view'] },
+    items[1],
+    { ...items[2], references: ['label'] },
+  ], { replace: true });
+  const calls = [];
+  await rebuildDecals(plan, async (stage, body) => {
+    calls.push([stage, body.image, body.references]);
+    return stage === 'inspect' ? saved : build(body);
+  }, new AbortController().signal, noop);
+  assert.deepEqual(calls, [
+    ['inspect', 'original-1', ['close-up', 'side view']],
+    ['rebuild', 'original-1', ['close-up', 'side view']],
+    ['inspect', 'original-2', undefined],
+    ['rebuild', 'original-2', undefined],
+    ['rebuild', 'original-3', ['label']],
+  ]);
 });
 
 test('removing a queued crop or changing an active crop skips its remaining requests and continues the batch', async () => {

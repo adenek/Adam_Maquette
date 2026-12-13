@@ -30,6 +30,34 @@ test('valid projects preserve vectors and calibration while discarding untrusted
   assert.equal('extra' in parsed.items[0], false);
 });
 
+test('optional reference images survive project round trips and must be bounded embedded PNGs', () => {
+  const raw = project();
+  assert.equal(validateProject(raw).items[0].references, undefined);
+  const item = raw.items[0];
+  item.references = [PNG];
+  const [restored] = validateProject(JSON.parse(JSON.stringify(validateProject(raw)))).items;
+  assert.deepEqual(restored.references, [PNG]);
+  assert.equal(restored.svg, SVG);
+  for (const bad of [null, PNG, ['https://example.com/image.png'], ['data:image/svg+xml;base64,YQ=='],
+    Array(5).fill(PNG), ['data:image/png;base64,' + 'a'.repeat(3 * 1024 * 1024)]]) {
+    item.references = bad;
+    assert.throws(() => validateProject(raw), /reference images/);
+  }
+});
+
+test('decal colors round trip separately from the original artwork and reject invalid paints', () => {
+  const raw = project();
+  const item = raw.items[0];
+  item.colorOverrides = { all: '#123456', '#ffffff': '#ff0055' };
+  const [restored] = validateProject(JSON.parse(JSON.stringify(validateProject(raw)))).items;
+  assert.deepEqual(restored.colorOverrides, item.colorOverrides);
+  assert.equal(restored.svg, SVG);
+  for (const bad of [false, null, [], { all: 'url(#paint)' }, { all: '#fff" onclick="x' }, { red: '#000000' }]) {
+    item.colorOverrides = bad;
+    assert.throws(() => validateProject(raw), /colours/);
+  }
+});
+
 test('missing optional settings receive independent sensible defaults', () => {
   const parsed = validateProject({ version: 1, source: { url: PNG }, items: [] });
   assert.equal(parsed.source.name, 'Imported image');

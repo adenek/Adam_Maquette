@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { applyPrintPositions, layoutAtSourcePositions, packOverflow, placePaste, appendPrintCopies, removePrintCopies } from '../src/lib/printLayout.js';
+import { applyPrintPositions, layoutAtSourcePositions, packOverflow, repackAll, placePaste, appendPrintCopies, removePrintCopies } from '../src/lib/printLayout.js';
 
 const page = { width: 210, height: 297 };
 const options = { margin: 5, mmPerPixel: 0.1, reserveBottom: 16 };
@@ -122,9 +122,69 @@ test('items outside page bounds or the reserved test-square strip are reported a
 test('overlapping source regions are preserved and utilization stays a bounded fraction', () => {
   const result = layoutAtSourcePositions(Array.from({ length: 60 }, (_, index) => decal(`overlap-${index}`, 0, 0, { width: 190, height: 260 })), page, options);
   assert.equal(result.placements.length, 60);
+  assert.match(result.error, /overlap.*Repack all/);
   assert.equal(result.utilization, 1);
   assert.ok(result.placements.every(item => item.x === 5 && item.y === 5));
   assert.deepEqual(layoutAtSourcePositions([], page, options), { placements: [], pageCount: 0, unplaced: [], utilization: 0 });
+});
+
+test('auto-repack responds to gap, paper and copy changes and freezes at the displayed positions', () => {
+  const items = [decal('a', 0, 0, { width: 98, height: 271, quantity: 2 }),
+    decal('b', 0, 0, { included: false })];
+  const auto = { ...options, autoRepack: true, gap: 4 };
+  const first = layoutAtSourcePositions(items, page, auto);
+  assert.equal(first.pageCount, 1);
+  assert.equal(first.error, undefined);
+  assert.equal(layoutAtSourcePositions(items, page, { ...auto, gap: 5 }).pageCount, 2);
+  assert.equal(layoutAtSourcePositions(items, { ...page, width: 209 }, auto).pageCount, 2);
+  const more = layoutAtSourcePositions([{ ...items[0], quantity: 3 }], page, auto);
+  assert.equal(more.pageCount, 2);
+  assert.equal(more.placements.length, 3);
+  const frozen = applyPrintPositions(items, first.placements);
+  assert.deepEqual(layoutAtSourcePositions(frozen, page, options).placements, first.placements);
+  assert.equal(items[0].copyPositions, undefined);
+});
+
+test('auto-repack repairs manual collisions and preserves all positions if any copy is too big', () => {
+  const items = [decal('a', 0, 0), decal('b', 0, 0, { width: 225, height: 10 })];
+  const auto = { ...options, gap: 3, autoRepack: true, allowRotation: true };
+  const result = layoutAtSourcePositions(items, page, auto);
+  assert.equal(result.error, undefined);
+  assert.equal(result.placements.find(p => p.id === 'b').rotation, 90);
+  const manual = layoutAtSourcePositions(items, page, options);
+  const failed = layoutAtSourcePositions(items, page, { ...auto, allowRotation: false });
+  assert.match(failed.error, /cannot fit/);
+  assert.deepEqual(failed.placements, manual.placements);
+  assert.deepEqual(failed.unplaced, manual.unplaced);
+  const overlap = layoutAtSourcePositions([decal('a', 0, 0), decal('b', 0, 0), decal('c', 3000, 0)], page, options);
+  assert.throws(() => packOverflow(overlap, page, options), /overlap/);
+});
+
+test('repack all consolidates placed copies even when nothing is outside the print area', () => {
+  const items = [decal('a', 100, 0, { width: 98, height: 271, quantity: 2 }), decal('b', 0, 0, { included: false })];
+  const before = layoutAtSourcePositions(items, page, options);
+  assert.equal(before.pageCount, 2);
+  assert.equal(before.unplaced.length, 0);
+  const changes = repackAll(before, page, { ...options, gap: 4 });
+  const updated = applyPrintPositions(items, changes);
+  const after = layoutAtSourcePositions(updated, page, options);
+  assert.equal(after.pageCount, 1);
+  assert.deepEqual(after.placements.map(p => [p.instanceId, p.x, p.y]), [['a-1', 5, 5], ['a-2', 107, 5]]);
+  assert.equal(updated[1], items[1]);
+  assert.deepEqual(layoutAtSourcePositions(items, page, options), before);
+});
+
+test('repack all includes overflow and leaves the layout intact if any copy cannot fit', () => {
+  const items = [decal('a', 0, 0), decal('wide', 3000, 0, { width: 230, height: 40 })];
+  const before = layoutAtSourcePositions(items, page, options);
+  assert.throws(() => repackAll(before, page, options), /cannot fit/);
+  assert.deepEqual(before, layoutAtSourcePositions(items, page, options));
+  const changes = repackAll(before, page, { ...options, allowRotation: true });
+  const after = layoutAtSourcePositions(applyPrintPositions(items, changes), page, options);
+  assert.equal(after.unplaced.length, 0);
+  assert.equal(after.placements.length, 2);
+  assert.equal(after.placements[1].rotation, 90);
+  assert.throws(() => repackAll(after, page, options), /cannot fit/);
 });
 
 test('packing moves only overflow, respecting gaps, existing positions and the test-square strip', () => {

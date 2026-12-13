@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { calibrate, packItems } from '../src/lib/geometry.js';
+import { calibrate, packItems, spacingProblem } from '../src/lib/geometry.js';
 
 const tolerance = 1e-7;
 
@@ -97,6 +97,28 @@ test('mixed decals pack reproducibly without overlaps or distortion', () => {
   assert.equal(result.placements.length, items.reduce((total, item) => total + item.quantity, 0));
   assert.equal(result.unplaced.length, 0);
   verifyLayout(result, items, page, options);
+});
+
+test('packing a long strip first can eliminate a second sheet without losing cutting space', () => {
+  const items = [[26, 28], [54, 42], [33, 27], [63, 16], [16, 23]]
+    .map(([width, height], i) => ({ id: String(i), width, height }));
+  const page = { width: 100, height: 100 };
+  const options = { gap: 2, margin: 5, allowRotation: true };
+  const result = packItems(items, page, options);
+  assert.equal(result.pageCount, 1);
+  assert.equal(result.placements.length, items.length);
+  verifyLayout(result, items, page, options);
+});
+
+test('spacing checks respect sheet boundaries, exact gaps and touching edges', () => {
+  const a = { x: 5, y: 5, page: 1, width: 12, height: 20 };
+  const b = { ...a, y: 27 };
+  const copies = [b, { ...a, page: 0 }, a];
+  assert.equal(spacingProblem(copies, 2), '');
+  assert.match(spacingProblem(copies, 2.01), /sheet 2/);
+  assert.equal(spacingProblem([a, { ...a, x: 17 }], 0), '');
+  assert.match(spacingProblem([a, { ...a, x: 16.99 }], 0), /overlap/);
+  assert.equal(copies[0], b);
 });
 
 test('invalid dimensions, quantities, and margins give useful errors', () => {

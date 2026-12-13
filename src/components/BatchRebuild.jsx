@@ -11,6 +11,7 @@ export default function BatchRebuild({ items, selectedOnly, selectedId, review, 
   const plan = planRebuild(items, { selectedId, review, replace: analyseOnly || replace, onlyIncluded });
   const calls = plan.reduce((count, entry) => count + (analyseOnly || entry.design ? 1 : 2), 0);
   const excluded = plan.filter(({ item }) => item.included === false).length;
+  const references = plan.reduce((count, { item }) => count + (item.references?.length ?? 0), 0);
   useEffect(() => { dialog.current.showModal(); }, []);
 
   return <dialog ref={dialog} className="vision-settings batch-dialog" aria-labelledby="batch-title"
@@ -26,7 +27,8 @@ export default function BatchRebuild({ items, selectedOnly, selectedId, review, 
       <p><strong>{plan.length} {plan.length === 1 ? 'decal' : 'decals'} · up to {calls} OpenAI {calls === 1 ? 'request' : 'requests'}</strong></p>
       {excluded > 0 && <p>{excluded} {excluded === 1 ? 'decal is' : 'decals are'} unchecked for print. Print settings stay unchanged.</p>}
       <p>Batch model · <strong><VisionModel settings={settings}/></strong></p>
-      <p>Work continues in the background. Keep this tab open. Each request sends one crop to OpenAI and may incur charges.</p>
+      {references > 0 && <p>{references} reference {references === 1 ? 'image' : 'images'} attached. Each request includes only the references for that decal.</p>}
+      <p>Work continues in the background. Keep this tab open. Each request sends one crop{references > 0 ? ' and its attached references' : ''} to OpenAI and may incur charges.</p>
     </> : <p>No decals match these options. Change the selection above to continue.</p>}
     <div className="vision-actions">
       <button className="button outline" onClick={onClose}>Cancel</button>

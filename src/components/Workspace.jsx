@@ -34,7 +34,7 @@ function Divider({ label, side, size: { width, min, max }, onChange }) {
     onKeyDown={keyDown} onDoubleClick={() => onChange(undefined)} />;
 }
 
-export default function Workspace({ rightPanel, children }) {
+export default function Workspace({ setup, rightPanel, children }) {
   const workspace = useRef(null);
   const [width, setWidth] = useState(window.innerWidth);
   const [preferred, setPreferred] = useState({});
@@ -53,7 +53,7 @@ export default function Workspace({ rightPanel, children }) {
   return <main ref={workspace} className={`workspace ${mode}`} style={{
     '--left-width': `${left.width}px`, '--right-width': `${right.width}px`, '--divider-width': `${DIVIDER_WIDTH}px`,
   }}>
-    <Divider label="Left tools" side="left" size={left} onChange={change('preparation')} />
+    {!setup && <Divider label="Left tools" side="left" size={left} onChange={change('preparation')} />}
     {children}
     {rightPanel && <Divider key={rightPanel} label={rightPanel === 'detail' ? 'Detail & rebuild' : 'Paper & export'}
       side="right" size={right} onChange={change(rightPanel)} />}

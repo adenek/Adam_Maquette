@@ -8,10 +8,10 @@ export function planRebuild(items, { replace, onlyIncluded, selectedId, review }
     });
 }
 
-// A changed crop or a newer analysis invalidates a request. Print edits do not.
+// Changing the source images or analysis invalidates a request. Print edits do not.
 export function matchesRequest(original, current) {
   return current?.id === original.id && current.image === original.image &&
-    current.box === original.box && current.analysis === original.analysis &&
+    current.references === original.references && current.box === original.box && current.analysis === original.analysis &&
     current.reconstruction === original.reconstruction && current.svg === original.svg;
 }
 
@@ -24,8 +24,10 @@ export async function rebuildDecals(plan, request, signal, onProgress, analyseOn
     if (itemSignal.aborted) continue;
     const progress = stage => onProgress({ stage, name: item.name, completed: index });
     try {
+      const images = { image: item.image };
+      if (item.references?.length) images.references = item.references;
       if (!design || analyseOnly) progress('Analysing');
-      const analysis = design && !analyseOnly ? design : await request('inspect', { image: item.image }, itemSignal);
+      const analysis = design && !analyseOnly ? design : await request('inspect', images, itemSignal);
       if (itemSignal.aborted) continue;
       if (analyseOnly) {
         results.set(item.id, { analysis });
@@ -33,7 +35,7 @@ export async function rebuildDecals(plan, request, signal, onProgress, analyseOn
       }
       const { description, lettering } = analysis;
       progress('Rebuilding');
-      const result = await request('rebuild', { image: item.image, confirmed: true, description, lettering }, itemSignal);
+      const result = await request('rebuild', { ...images, confirmed: true, description, lettering }, itemSignal);
       if (itemSignal.aborted) continue;
       if (!result?.svg) throw new Error('No vector returned.');
       results.set(item.id, { svg: result.svg, reconstruction: { kind: 'vision', settings: result.settings }, analysis: undefined });

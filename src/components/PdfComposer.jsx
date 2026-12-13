@@ -28,8 +28,8 @@ function Field({ label, value, min = 0, max = 100, onChange }) {
     key={value} defaultValue={value} onKeyDown={e => { if (e.key === 'Enter') e.target.blur(); }}
     onBlur={e => {
       const n = e.target.valueAsNumber;
+      e.target.value = value;
       if (n >= min && n <= max && n !== value) onChange(n);
-      else e.target.value = value;
     }}/></label>;
 }
 
@@ -139,7 +139,7 @@ export default function PdfComposer({ open, onClose }) {
   }
   function remove() {
     if (!chosen.length) return;
-    if (printing) commit({ copies: copies.filter(p => !ids.has(p.id)) });
+    if (printing) reflow({ copies: copies.filter(p => !ids.has(p.id)) });
     else if (chosen.some(r => counts.has(r.id))) setMessage('Remove the corresponding print copies before deleting their source regions.');
     else commit({ regions: regions.filter(r => !ids.has(r.id)) });
   }
@@ -152,6 +152,7 @@ export default function PdfComposer({ open, onClose }) {
     try {
       if (copied.some(p => !decals.has(p.regionId))) throw new Error('The copied decal is no longer available.');
       const extra = duplicate(copied.map(({ instanceId, name, ...copy }) => copy));
+      if (settings.autoRepack) return pack([...copies, ...extra], undefined, extra.map(p => p.id));
       const pasted = placePaste(extra, visible, index, sheets, settings);
       const next = [...copies, ...pasted];
       const issue = layoutProblem(next, settings);
@@ -182,8 +183,9 @@ export default function PdfComposer({ open, onClose }) {
     if (preserve) {
       const issue = layoutProblem(next, settings);
       if (issue) return setMessage(issue + ' Adjust paper, gap or margin, or use Auto-arrange.');
-      commit({ copies: next }, selection); switchView(true, selection); setSheet(sheets);
-    } else pack(next, repack ? undefined : new Set(selection), selection);
+      commit({ copies: next, settings: { ...settings, autoRepack: false } }, selection);
+      switchView(true, selection); setSheet(sheets);
+    } else pack(next, repack || settings.autoRepack ? undefined : new Set(selection), selection);
   }
   function setTotals() {
     try {
@@ -211,8 +213,20 @@ export default function PdfComposer({ open, onClose }) {
     if (changes.some(p => p.locked)) return setMessage('Unlock the selected decals before moving them.');
     applyCopies(copies.map(p => map.has(p.id) ? { ...p, x: map.get(p.id).x, y: map.get(p.id).y } : p), selection);
   }
+  // Save the edit and its resulting positions as a single undo step.
+  function reflow(changes, selection = []) {
+    const options = changes.settings ?? settings;
+    const next = changes.copies ?? copies;
+    if (!options.autoRepack || !next.length) return commit(changes, selection);
+    try {
+      const placed = compactSheets(arrange(next, options));
+      commit({ ...changes, copies: placed }, selection);
+      const focus = placed.find(p => p.id === selection[0]);
+      if (focus) setSheet(focus.page);
+    } catch (error) { setMessage(error.message + ' Change was not applied.'); }
+  }
   function configure(change) {
-    commit({ settings: { ...settings, ...change } }, selected);
+    reflow({ settings: { ...settings, ...change } }, selected);
   }
   function shortcuts(event) {
     if (busy || ['INPUT', 'SELECT'].includes(event.target.tagName)) return;
@@ -289,7 +303,7 @@ export default function PdfComposer({ open, onClose }) {
                 <button onClick={() => { changePage(sourcePages[0]); setSelected(regions.filter(p => byPage.get(p.pageId).fileId === file.id).map(p => p.id)); }}>Select PDF</button>
                 <button aria-label={'Remove ' + file.name} title="Remove PDF and its copies" onClick={() => {
                   const keep = r => byPage.get(r.pageId).fileId !== file.id;
-                  commit({ files: files.filter(f => f !== file), pages: pages.filter(p => p.fileId !== file.id),
+                  reflow({ files: files.filter(f => f !== file), pages: pages.filter(p => p.fileId !== file.id),
                     regions: regions.filter(keep), copies: copies.filter(p => keep(decals.get(p.regionId))) });
                 }}><X size={14}/></button>
               </div>
@@ -347,7 +361,7 @@ export default function PdfComposer({ open, onClose }) {
             <div className="pc-line">
               <label className="pc-quantity">{printing ? 'Extra copies each' : 'Copies each'} <input type="number" min="1" max="100"
                 value={quantity} onChange={e => setQuantity(e.target.value)}/></label>
-              <button className="button" disabled={!canAdd} onClick={() => add()}>{printing ? 'Duplicate' : 'Add selected'}</button>
+              {(printing || !settings.autoRepack) && <button className="button" disabled={!canAdd} onClick={() => add()}>{printing ? 'Duplicate' : 'Add selected'}</button>}
             </div>
             {printing ? <div className="pc-pair">
               <button className="button outline" disabled={!chosen.length || locked} onClick={rotate}>Rotate 90°</button>
@@ -359,11 +373,13 @@ export default function PdfComposer({ open, onClose }) {
               {chosen.some(p => counts.has(p.id)) && <button className="button outline full" disabled={!canAdd}
                 onClick={setTotals}>Set total to {quantity || '…'} per selected decal</button>}
               <button className="button outline full" disabled={!canAdd} onClick={() => add(true)}>Keep source positions</button>
-              <p>Keep positions starts a new sheet for each source page and groups its decals.</p>
+              <p>Keep positions groups each source page on a separate sheet and turns off auto-repack.</p>
             </>}
             <button className="button full primary" disabled={printing ? !copies.length : !canAdd}
               onClick={() => printing ? pack(copies) : add(false, true)}>Auto-arrange</button>
-            <p>{printing ? 'Repack all unlocked decals at actual size.' : 'Add the selection and repack unlocked decals.'}</p>
+            <p>{printing ? 'Repack unlocked decals at actual size. Ungroup to pack decals individually.' : 'Add the selection and repack unlocked decals.'}</p>
+            <label><input type="checkbox" checked={settings.autoRepack} onChange={e => configure({ autoRepack: e.target.checked })}/> Auto-repack on changes</label>
+            <p>Repack when paper, spacing or copy counts change. Locked decals stay in place.</p>
           </section>
           <section>
             <h2>Paper &amp; spacing</h2>

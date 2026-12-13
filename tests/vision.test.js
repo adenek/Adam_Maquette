@@ -36,6 +36,63 @@ test('Windows key persists encrypted across server instances, can be removed and
   await assert.rejects(first.credentials(),/Settings/);
 });
 
+test('browsers share the first autosaved key and stale settings cannot overwrite it',async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'decal-browsers-'));
+  const file=join(dir,'vision.json');
+  t.after(async()=>{ await unlink(file).catch(()=>{}); await rmdir(dir); });
+  const open=()=>createSettings(file,async (value,decrypt)=>{
+    assert.equal(value,decrypt?'protected':key);
+    return decrypt?key:'protected';
+  });
+  const shared=open();
+  const first=shared.save({apiKey:key,onlyIfMissing:true});
+  const stale=shared.save({apiKey:'other-browser-key',onlyIfMissing:true});
+  const preference=shared.save({effort:'low'});
+  const status=shared.status();
+  await assert.rejects(stale,error=>error.status===409);
+  assert.equal((await first).configured,true);
+  assert.deepEqual(await status,await preference);
+  assert.deepEqual(await open().status(),{configured:true,effort:'low',model:'gpt-6.1-terra'});
+  assert.equal((await open().credentials()).apiKey,key);
+});
+
+test('test and save keeps the verified key across projects and restarts, including after a failed replacement',async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'decal-tested-key-'));
+  const file=join(dir,'vision.json');
+  t.after(async()=>{ await unlink(file).catch(()=>{}); await rmdir(dir); });
+  const open=()=>createVision({
+    settings:createSettings(file,async (value,decrypt)=>{
+      assert.equal(value,decrypt?'protected':key);
+      return decrypt?key:'protected';
+    }),
+    fetchImpl:async(url,options)=>{
+      if(options.headers.Authorization!=='Bearer '+key) return Response.json({},{status:401});
+      if(options.method==='GET') return Response.json({id:'gpt-6.1-terra'});
+      const reading={description:'Dashes',lettering:'',uncertainty:''};
+      return Response.json({output:[{content:[{type:'output_text',text:JSON.stringify(reading)}]}]});
+    },
+  });
+  const first=open();
+  await first.settings.save({effort:'high'});
+  await first.test({apiKey:key});
+  assert.equal((await first.settings.status()).configured,false);
+  const result=await first.test({apiKey:key,saveKey:true});
+  assert.deepEqual(result,{available:true,settings:{configured:true,model:'gpt-6.1-terra',effort:'high'}});
+  assert.ok(!(await readFile(file,'utf8')).includes(key));
+  await assert.rejects(first.test({apiKey:'invalid-replacement',saveKey:true}),/rejected/);
+  const next=open();
+  assert.deepEqual(await next.settings.status(),result.settings);
+  assert.deepEqual(await next.test({}),{available:true});
+  const image=await input();
+  for(const name of ['first.png','second.png']){
+    const project=validateProject({version:1,source:{name,url:image},items:[]});
+    const reading=await next.run('inspect',{image:project.source.url});
+    assert.equal(reading.description,'Dashes');
+  }
+  await next.settings.save({removeKey:true});
+  await assert.rejects(open().test({}),/Settings/);
+});
+
 test('legacy preferences use Terra and unavailable overrides never reach OpenAI',async t=>{
   const dir=await mkdtemp(join(tmpdir(),'decal-model-'));
   const file=join(dir,'vision.json');
@@ -160,6 +217,61 @@ test('server uses GPT-6.1 Terra medium for both stages, accepts corrections and 
   assert.equal(pixels[0],0);
   assert.equal(pixels[110*1000+120],255);
   assert.equal(pixels[220*1000+290],0,'unpainted triangular hole');
+});
+
+test('references follow the original, are stripped of metadata and never set the canvas size',async()=>{
+  const calls=[];
+  const vision=createVision({settings:mockSettings,fetchImpl:async(url,opt)=>{
+    calls.push(JSON.parse(opt.body));
+    const data=calls.length===1 ? {description:'A stripe',lettering:'A',uncertainty:''} : {parts:[part]};
+    return Response.json({output:[{content:[{type:'output_text',text:JSON.stringify(data)}]}]});
+  }});
+  const image=await input();
+  const png=await sharp({create:{width:25,height:100,channels:3,background:'#fff'}}).png().toBuffer();
+  const reference='data:image/png;base64,'+Buffer.concat([png,Buffer.from('private data')]).toString('base64');
+  const references=[reference,image];
+  const review=await vision.run('inspect',{image,references});
+  const result=await vision.run('rebuild',{image,references,...review,confirmed:true,lettering:'B'});
+  assert.equal(calls.length,2);
+  for(const payload of calls) {
+    assert.match(payload.instructions,/first image is the only decal/i);
+    assert.match(payload.instructions,/visual references only/i);
+    assert.match(payload.instructions,/disregard a photo if the match is uncertain/i);
+    assert.match(payload.instructions,/flat, front-facing artwork/i);
+    assert.match(payload.instructions,/perspective.*surface curvature/i);
+    assert.match(payload.instructions,/exclude the object.*glare.*neighbouring markings/i);
+    assert.match(payload.instructions,/confirmed lettering always takes priority/i);
+    const content=payload.input[0].content;
+    const images=content.filter(entry=>entry.type==='input_image');
+    assert.equal(images.length,3);
+    assert.match(content[2].text,/Reference 1.*real object/);
+    assert.match(content[4].text,/Reference 2/);
+    const dimensions=[];
+    for (const entry of images) {
+      const bytes=Buffer.from(entry.image_url.split(',')[1],'base64');
+      assert.ok(!bytes.includes('private data'));
+      const {width,height}=await sharp(bytes).metadata();
+      dimensions.push([width,height]);
+    }
+    assert.deepEqual(dimensions,[[768,384],[25,100],[48,24]]);
+  }
+  assert.match(calls[1].input[0].content[0].text,/"lettering":"B"/);
+  assert.match(result.svg,/viewBox="0 0 48 24"/);
+  const svg=sheetSvg({width:100,height:100},[{id:'a',x:0,y:0,width:48,height:24}],
+    [{id:'a',name:'A',box:{width:48,height:24},image,references,svg:result.svg}]);
+  assert.doesNotMatch(svg,/<image|data:image/);
+});
+
+test('invalid or excessive references are rejected before contacting OpenAI',async()=>{
+  let requests=0;
+  const vision=createVision({settings:mockSettings,fetchImpl:async()=>{ requests++; }});
+  const image=await input();
+  const large=await sharp({create:{width:2000,height:1,channels:3,background:'#000'}}).png().toBuffer();
+  for(const references of [null,image,Array(5).fill(image),['https://example.com/image.png'],
+    ['data:image/png;base64,AAAA'],['data:image/png;base64,'+large.toString('base64')]]) {
+    await assert.rejects(vision.run('inspect',{image,references}),/reference/i);
+  }
+  assert.equal(requests,0);
 });
 
 test('inspection includes separate labels and rebuild honours the corrected code beside the graphic',async()=>{

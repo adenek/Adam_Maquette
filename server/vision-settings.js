@@ -52,28 +52,42 @@ export function createSettings(file = settingsFile, crypt = protect) {
     if (typeof value !== 'string' || !/^[!-~]{12,512}$/.test(value.trim())) throw new InputError('Enter a valid API key without spaces.');
     return value.trim();
   };
+  async function save(input) {
+    if (input?.effort !== undefined && !validEffort(input.effort)) {
+      throw new InputError('Choose Low, Medium or High reasoning.');
+    }
+    const current = await load();
+    checkModel(input?.model);
+    if (input?.onlyIfMissing === true && current.encrypted) {
+      throw new InputError('A key is already saved. Reopen Settings to review or replace it.', 409);
+    }
+    const effort = input?.effort ?? current.effort;
+    let encrypted = current.encrypted;
+    if (input?.removeKey === true) encrypted = '';
+    else if (input?.apiKey !== undefined) encrypted = await crypt(key(input.apiKey));
+    else if (input?.effort === undefined && input?.model === undefined) throw new InputError('Choose a reasoning level or enter an API key.');
+    const temp = file + '.' + randomUUID();
+    try {
+      await mkdir(dirname(file), { recursive: true });
+      await writeFile(temp, JSON.stringify({ model, effort, encrypted }), { flag:'wx', mode:0o600 });
+      await rename(temp, file);
+    } catch { throw new InputError('Could not save AI settings under your Windows account.', 503); }
+    return summary({ effort, encrypted });
+  }
+  // Serialize read-modify-write operations from browsers sharing this server.
+  let pending = Promise.resolve();
   return {
-    async status() { return summary(await load()); },
-    async save(input) {
-      if (input?.effort !== undefined && !validEffort(input.effort)) {
-        throw new InputError('Choose Low, Medium or High reasoning.');
-      }
-      const current = await load();
-      checkModel(input?.model);
-      const effort = input?.effort ?? current.effort;
-      let encrypted = current.encrypted;
-      if (input?.removeKey === true) encrypted = '';
-      else if (input?.apiKey !== undefined) encrypted = await crypt(key(input.apiKey));
-      else if (input?.effort === undefined && input?.model === undefined) throw new InputError('Choose a reasoning level or enter an API key.');
-      const temp = file + '.' + randomUUID();
-      try {
-        await mkdir(dirname(file), { recursive: true });
-        await writeFile(temp, JSON.stringify({ model, effort, encrypted }), { flag:'wx', mode:0o600 });
-        await rename(temp, file);
-      } catch { throw new InputError('Could not save AI settings under your Windows account.', 503); }
-      return summary({ effort, encrypted });
+    async status() {
+      await pending;
+      return summary(await load());
+    },
+    save(input) {
+      const result = pending.then(() => save(input));
+      pending = result.catch(() => {});
+      return result;
     },
     async credentials(input = {}) {
+      await pending;
       const record = await load();
       checkModel(input.model);
       if (input.apiKey) return { model, effort: record.effort, apiKey: key(input.apiKey) };

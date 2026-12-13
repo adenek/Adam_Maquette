@@ -1,25 +1,31 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { ArrowDownToLine, ArrowLeft, ArrowRight, Check, ChevronDown, Crop, Download, FileImage, FolderOpen, HelpCircle, Layers, LoaderCircle, LockKeyhole, Maximize, Plus, Ruler, ScanLine, Settings2, Sparkles, Square, Trash2, Upload, X, ZoomIn, ZoomOut, Save, RotateCw, Undo2, Redo2, Hand, MousePointer2 } from 'lucide-react';
-import { calibrate } from './lib/geometry.js';
+import { ArrowDownToLine, ArrowLeft, ArrowRight, Check, ChevronDown, Crop, Download, FileImage, FolderOpen, HelpCircle, Layers, LoaderCircle, LockKeyhole, Maximize, Plus, Ruler, ScanLine, Settings2, Sparkles, Trash2, X, ZoomIn, ZoomOut, Save, RotateCw, Undo2, Redo2, Hand, MousePointer2 } from 'lucide-react';
+import { calibrate, spacingProblem } from './lib/geometry.js';
 import PrintPreview from './components/PrintPreview.jsx';
 import { boxSelection, selectIds } from './lib/selection.js';
 import { updateCropDrag } from './lib/crop.js';
-import { layoutAtSourcePositions, applyPrintPositions, packOverflow, placePaste, appendPrintCopies, removePrintCopies } from './lib/printLayout.js';
-import { loadImage, readFile, cropImage, detectRegions } from './lib/image.js';
+import { layoutAtSourcePositions, applyPrintPositions, packOverflow, repackAll, placePaste, appendPrintCopies, removePrintCopies } from './lib/printLayout.js';
+import { loadImage, openImageFile, referenceImage, cropImage, detectRegions } from './lib/image.js';
+import { MAX_REFERENCES } from './lib/references.js';
 import { download, sheetSvg } from './lib/export.js';
+import { decalSvg } from './lib/artwork.js';
 import { validateProject } from './lib/project.js';
 import { VisionSettings, VisionRebuild, visionApi } from './components/Vision.jsx';
 import CropDialog from './components/CropDialog.jsx';
+import ImageSetup, { ImageDimensions } from './components/ImageSetup.jsx';
 import { wheelZoom, zoomAnchor, anchorScrollAdjustment } from './lib/viewport.js';
 import DecalComparison from './components/DecalComparison.jsx';
+import DecalReferences from './components/DecalReferences.jsx';
+import DecalColor from './components/DecalColor.jsx';
 import BatchRebuild from './components/BatchRebuild.jsx';
 import DecalQueue, { useDecalQueue } from './components/DecalQueue.jsx';
 import Workspace from './components/Workspace.jsx';
 
 const PdfComposer = React.lazy(() => import('./components/PdfComposer.jsx'));
-const STEPS = ['Crop & real size', 'Decal creation', 'Print preparation'];
+const STEPS = ['Decal creation', 'Print preparation'];
 const DEFAULT_PACK = { margin: 5, gap: 2, allowRotation: true };
 const A4 = { width: 210, height: 297 };
+const MAX_PROJECT_SIZE = 80 * 1024 * 1024;
 const PAGE_SIZES = { a4: A4, letter: { width: 215.9, height: 279.4 }, a5: { width: 148, height: 210 } };
 const uid = () => globalThis.crypto.randomUUID();
 const format = (value, digits = 2) => Number.isFinite(value) ? Number(value.toFixed(digits)).toString() : '—';
@@ -59,11 +65,12 @@ export default function App() {
   const [source, setSource] = useState(null);
   const [image, setImage] = useState(null);
   const [groupingDistance, setGroupingDistance] = useState(8);
-  const [tool, setTool] = useState('reference');
+  const [decalTool, setDecalTool] = useState('extract');
+  const [setupTool, setSetupTool] = useState('reference');
   const [zoom, setZoom] = useState(100);
   const [drag, setDrag] = useState(null);
   const [reference, setReference] = useState(null);
-  const [knownSize, setKnownSize] = useState('20');
+  const [knownSize, setKnownSize] = useState('');
   const [axis, setAxis] = useState('width');
   const [calibration, setCalibration] = useState(null);
   const [items, setItems] = useState([]);
@@ -76,13 +83,33 @@ export default function App() {
   const setSelectedId = id => setSelection(id ? [id] : []);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [vision, setVision] = useState(null);
+  const visionLoad = useRef(null);
   useEffect(() => {
-    const controller = new AbortController();
-    visionApi('settings', undefined, controller.signal).then(setVision).catch(error => {
-      if (!controller.signal.aborted) setVision({ error: error.message });
-    });
-    return () => controller.abort();
-  }, []);
+    // Other browsers share the same local server and may have changed the key.
+    async function refreshSettings() {
+      visionLoad.current?.abort();
+      const controller = new AbortController();
+      visionLoad.current = controller;
+      try {
+        const data = await visionApi('settings', undefined, controller.signal);
+        if (!controller.signal.aborted) setVision(data);
+      } catch (error) {
+        if (!controller.signal.aborted) setVision({ error: error.message });
+      }
+    }
+    refreshSettings();
+    window.addEventListener('focus', refreshSettings);
+    return () => {
+      visionLoad.current?.abort();
+      window.removeEventListener('focus', refreshSettings);
+    };
+  }, [settingsOpen]);
+  function settingsSaved(data, action) {
+    // A status request started before the save may still be in flight.
+    visionLoad.current?.abort();
+    setVision(data);
+    if (action === 'save' || action === 'remove') notify(action === 'remove' ? 'API key removed.' : 'Settings saved.');
+  }
   const [rebuildRevision, setRebuildRevision] = useState(0);
   const [batch, setBatch] = useState(null);
   const rebuildEditor = useRef(null);
@@ -98,9 +125,11 @@ export default function App() {
   const [help, setHelp] = useState(false);
   const [composer, setComposer] = useState(null);
   const [step, setStep] = useState(1);
-  const measuring = step === 1;
-  const creating = step === 2;
-  const printing = step === 3;
+  const [adjusting, setAdjusting] = useState(false);
+  const measuring = !calibration || adjusting;
+  const creating = !measuring && step === 1;
+  const printing = !measuring && step === 2;
+  const [tool, setTool] = measuring ? [setupTool, setSetupTool] : [decalTool, setDecalTool];
   const [printSelection, setPrintSelection] = useState([]);
   const [detailOpen, setDetailOpen] = useState(false);
   const [pendingCrop, setPendingCrop] = useState(null);
@@ -151,14 +180,16 @@ export default function App() {
       setGroupingDistance(project?.clean.groupingDistance ?? 8);
       setCalibration(project?.calibration || null);
       setReference(project?.calibration?.box || null);
-      setKnownSize(String(project?.calibration?.knownMm || 20));
+      setKnownSize(String(project?.calibration?.knownMm ?? ''));
       setAxis(project?.calibration?.axis || 'width');
       queue.reset();
       setItems(regions);
       setUndoStack([]); setRedoStack([]);
       setSelectedId(project?.items?.[0]?.id || null);
-      setStep(project?.calibration ? 2 : 1);
-      setTool(!project?.calibration ? 'reference' : regions.length ? 'select' : 'extract');
+      setStep(1);
+      setAdjusting(false);
+      setSetupTool('reference');
+      setDecalTool(regions.length ? 'select' : 'extract');
       setPrintSelection([]);
       setZoom(100);
       pendingZoomAnchor.current = null;
@@ -184,11 +215,11 @@ export default function App() {
     try { mmPerPixel = calibrate(calibration.box, calibration.knownMm, calibration.axis); } catch { /* Invalid saved calibration stays uncalibrated. */ }
   }
   const physicalItems = useMemo(() => items.map(item => ({
-    ...item, width: item.box.width * (mmPerPixel || 1) * (item.scale || 1), height: item.box.height * (mmPerPixel || 1) * (item.scale || 1)
+    ...item, svg: decalSvg(item), width: item.box.width * (mmPerPixel || 1) * (item.scale || 1), height: item.box.height * (mmPerPixel || 1) * (item.scale || 1)
   })), [items, mmPerPixel]);
-  const selected = physicalItems.find(item => item.id === selectedId);
+  const selected = items.find(item => item.id === selectedId);
   const reviewing = creating && selected && detailOpen;
-  const printItems = useMemo(() => items.filter(item => item.svg), [items]);
+  const printItems = useMemo(() => physicalItems.filter(item => item.svg), [physicalItems]);
   const printableItems = useMemo(() => physicalItems.filter(item => item.included !== false && item.svg), [physicalItems]);
   const waitingCount = items.filter(item => item.included !== false && !item.svg).length;
   const reserve = testSquare ? 16 : 0;
@@ -196,7 +227,7 @@ export default function App() {
     if (!mmPerPixel || !items.length) return { placements: [], pageCount: 0, unplaced: [], utilization: 0 };
     try {
       if (printableItems.reduce((sum, item) => sum + item.quantity, 0) > 5000) throw new Error('Use at most 5,000 total decal copies per project.');
-      return layoutAtSourcePositions(printableItems, { width: Number(page.width), height: Number(page.height) }, { margin: packing.margin, mmPerPixel, reserveBottom: reserve });
+      return layoutAtSourcePositions(printableItems, page, { ...packing, mmPerPixel, reserveBottom: reserve });
     } catch (error) { return { placements: [], pageCount: 0, unplaced: [], utilization: 0, error: error.message }; }
   }, [printableItems, mmPerPixel, page, packing, reserve]);
   useEffect(() => setPageIndex(index => Math.min(index, Math.max(0, layout.pageCount - 1))), [layout.pageCount]);
@@ -209,7 +240,6 @@ export default function App() {
   const canExport = !waitingCount && layout.placements.length > 0
     && !busy && !layout.unplaced.length && !layout.error;
   const measured = reference && Number(knownSize) > 0 && Number.isFinite(Number(knownSize));
-  const sizeChanged = reference && (reference !== calibration?.box || Number(knownSize) !== calibration?.knownMm || axis !== calibration?.axis);
   const currentSvg = useMemo(() => sheetSvg(page, placements, printItems, { testSquare, margin: packing.margin }), [page, placements, printItems, testSquare, packing.margin]);
 
   useEffect(() => {
@@ -339,21 +369,29 @@ export default function App() {
     if (added.length) selectDecal(added[0].id);
     return added.length;
   }
-  function goToStep(next) {
-    if (busy || next === step) return;
-    if (measuring && next !== 1 && sizeChanged) {
-      if (!measured) {
-        notify('Enter a measurement greater than zero.', 'error');
-        return;
-      }
-      setCalibration({ box: reference, knownMm: Number(knownSize), axis });
-    }
+  function resetCanvasInteraction() {
     dragStart.current = null; panStart.current = null; setDrag(null);
     setNotice(null);
+  }
+  function adjustImage() {
+    resetCanvasInteraction();
+    setReference(calibration.box);
+    setKnownSize(String(calibration.knownMm));
+    setAxis(calibration.axis);
+    setSetupTool('reference');
+    setAdjusting(true);
+  }
+  function finishSetup(apply) {
+    if (busy || (apply && !measured)) return;
+    if (apply) setCalibration({ box: reference, knownMm: Number(knownSize), axis });
+    resetCanvasInteraction();
+    setAdjusting(false);
+  }
+  function goToStep(next) {
+    if (busy || measuring || next === step) return;
+    resetCanvasInteraction();
     setStep(next);
-    if (next === 1) setTool('reference');
-    if (next === 2) setTool(items.length ? 'select' : 'extract');
-    if (next === 3) {
+    if (next === 2) {
       const copy = layout.placements.find(p => p.id === selectedId && p.page === pageIndex);
       setPrintSelection(copy ? [copy.instanceId] : selectedId ? [selectedId + '-1'] : []);
     }
@@ -370,11 +408,16 @@ export default function App() {
     } catch (error) { notify(error.message, 'error'); }
     finally { setBusy(''); }
   }
+  function editSnapshot() {
+    return { items: itemsRef.current, autoRepack: !!packing.autoRepack };
+  }
   function rememberEdit() {
-    setUndoStack(previous => [...previous.slice(-19), itemsRef.current]);
+    const snapshot = editSnapshot();
+    setUndoStack(previous => [...previous.slice(-19), snapshot]);
     setRedoStack([]);
   }
-  function restoreItems(snapshot) {
+  function restoreItems({ items: snapshot, autoRepack }) {
+    setPacking(previous => ({ ...previous, autoRepack }));
     setNotice(null);
     setPrintSelection([]);
     setRebuildRevision(value => value + 1);
@@ -384,13 +427,15 @@ export default function App() {
   }
   function undoEdit() {
     if (!undoStack.length || busy) return;
-    setRedoStack(previous => [...previous, itemsRef.current]);
+    const snapshot = editSnapshot();
+    setRedoStack(previous => [...previous, snapshot]);
     restoreItems(undoStack[undoStack.length - 1]);
     setUndoStack(previous => previous.slice(0, -1));
   }
   function redoEdit() {
     if (!redoStack.length || busy) return;
-    setUndoStack(previous => [...previous, itemsRef.current]);
+    const snapshot = editSnapshot();
+    setUndoStack(previous => [...previous, snapshot]);
     restoreItems(redoStack[redoStack.length - 1]);
     setRedoStack(previous => previous.slice(0, -1));
   }
@@ -428,43 +473,65 @@ export default function App() {
   function mergeSelectedWithPrevious() {
     const index = items.findIndex(item => item.id === selectedId);
     if (index < 1) return;
-    rememberEdit();
     const a = items[index - 1]; const b = items[index];
+    const references = [...new Set([...(a.references ?? []), ...(b.references ?? [])])];
+    if (references.length > MAX_REFERENCES) {
+      notify(`Remove some reference images before joining. A decal can have up to ${MAX_REFERENCES}.`, 'error');
+      return;
+    }
+    rememberEdit();
     const box = { x: Math.min(a.box.x, b.box.x), y: Math.min(a.box.y, b.box.y) };
     box.width = Math.max(a.box.x + a.box.width, b.box.x + b.box.width) - box.x;
     box.height = Math.max(a.box.y + a.box.height, b.box.y + b.box.height) - box.y;
-    setItems(previous => previous.filter(item => item.id !== b.id).map(item => item.id === a.id ? { ...item, box, included: a.included !== false || b.included !== false, svg: null, reconstruction: null, analysis: undefined, image: cropImage(image, box).dataUrl } : item));
+    setItems(previous => previous.filter(item => item.id !== b.id).map(item => item.id === a.id ? { ...item, box, references: references.length ? references : undefined, included: a.included !== false || b.included !== false, svg: null, reconstruction: null, analysis: undefined, image: cropImage(image, box).dataUrl } : item));
     setSelectedId(a.id); notify('The two regions are now one decal.');
   }
   async function importFile(file) {
     if (!file) return;
-    if (!/^image\/(png|jpeg|webp|bmp)$/.test(file.type)) { notify('Choose a PNG, JPG, WebP or BMP image.', 'error'); return; }
-    if (file.size > 25 * 1024 * 1024) { notify('Choose an image smaller than 25 MB.', 'error'); return; }
     setBusy('Opening image…');
     try {
-      const url = await readFile(file); const uploadedImage = await loadImage(url);
-      if (uploadedImage.width * uploadedImage.height > 24_000_000) throw new Error('Please use an image under 24 megapixels.');
-      setPendingCrop({ id: uid(), url, image: uploadedImage, name: file.name, uploaded: true });
+      setPendingCrop({ id: uid(), ...await openImageFile(file), name: file.name, uploaded: true });
+    } catch (error) { notify(error.message, 'error'); }
+    finally { setBusy(''); }
+  }
+  async function addReferences(files) {
+    if (!files.length || busy || pending || !selected) return;
+    const references = [...(selected.references ?? [])];
+    if (references.length + files.length > MAX_REFERENCES) {
+      notify(`Choose up to ${MAX_REFERENCES} reference images per decal.`, 'error');
+      return;
+    }
+    setBusy('Preparing reference images…');
+    try {
+      for (const file of files) references.push(await referenceImage(file));
+      rememberEdit();
+      updateItem(selected.id, { references });
     } catch (error) { notify(error.message, 'error'); }
     finally { setBusy(''); }
   }
   function openCrop() {
     if (image && !busy) setPendingCrop({ id: uid(), url: source.url, image, name: source.name, uploaded: false });
   }
+  function positionedItems() {
+    return packing.autoRepack && !layout.error ? applyPrintPositions(items, layout.placements) : items;
+  }
   function projectSnapshot() {
     // Keep the version 1 grouping setting readable by older versions of the app.
-    return { version: 1, source, clean: { removeBackground: false, groupingDistance }, calibration, items, page, packing, paper, testSquare };
+    return { version: 1, source, clean: { removeBackground: false, groupingDistance }, calibration, items: positionedItems(), page, packing, paper, testSquare };
   }
   async function applyPictureCrop(box) {
     if (!pendingCrop || busy) return;
     const pending = pendingCrop;
+    if (box.width === pending.image.width && box.height === pending.image.height) {
+      if (pending.uploaded) await keepFullPicture();
+      return;
+    }
     const previous = { url: pending.url, name: pending.name, project: pending.uploaded ? null : projectSnapshot() };
     try {
       const cropped = cropImage(pending.image, box);
       setPendingCrop(null);
       if (!await importSource(cropped.dataUrl, pending.name)) return;
       setCropUndo(previous);
-      notify(`Picture cropped to ${cropped.width} × ${cropped.height} px. Draw a reference area to set its real size.`);
     } catch (error) { notify(error.message, 'error'); }
   }
   async function keepFullPicture() {
@@ -480,14 +547,16 @@ export default function App() {
   function saveProject() {
     try {
       const url = source.url.startsWith('data:') ? source.url : cropImage(image, fullImage).dataUrl;
-      download(JSON.stringify({ ...projectSnapshot(), source: { ...source, url } }), 'my-decals.decal.json', 'application/json');
-      notify(queue.active ? 'Saved current artwork. Save again when background processing finishes.' : 'Project saved, including your image, measurements and vectors.');
+      const file = new Blob([JSON.stringify({ ...projectSnapshot(), source: { ...source, url } })], { type: 'application/json' });
+      if (file.size > MAX_PROJECT_SIZE) throw new Error('This project exceeds 80 MB. Reduce the image size or remove some references before saving.');
+      download(file, 'my-decals.decal.json');
+      notify(queue.active ? 'Saved current artwork. Save again when background processing finishes.' : 'Project saved, including images, measurements and vectors.');
     } catch (error) { notify(error.message, 'error'); }
   }
   async function openProject(file) {
     if (!file) return;
     try {
-      if (file.size > 80 * 1024 * 1024) throw new Error('Choose a project smaller than 80 MB.');
+      if (file.size > MAX_PROJECT_SIZE) throw new Error('Choose a project smaller than 80 MB.');
       const project = validateProject(JSON.parse(await file.text()));
       if (!await importSource(project.source.url, project.source.name, project)) return;
       setCropUndo(null);
@@ -517,9 +586,19 @@ export default function App() {
     if (PAGE_SIZES[preset]) setPage(PAGE_SIZES[preset]);
   }
 
-  function placeCopies(changes) {
+  function toggleAutoRepack(enabled) {
     rememberEdit();
-    setItems(previous => applyPrintPositions(previous, changes));
+    if (!enabled) setItems(positionedItems());
+    setPacking(previous => ({ ...previous, autoRepack: enabled }));
+    setPageIndex(0);
+  }
+  function placeCopies(changes) {
+    const moved = new Map(changes.map(p => [p.instanceId, p]));
+    const problem = spacingProblem(placements.map(p => moved.get(p.instanceId) ?? p), packing.gap);
+    if (problem && !layout.error) return notify(problem, 'error');
+    rememberEdit();
+    if (packing.autoRepack) setPacking(previous => ({ ...previous, autoRepack: false }));
+    setItems(applyPrintPositions(positionedItems(), changes));
   }
   function pasteCopies(copied) {
     try {
@@ -530,7 +609,7 @@ export default function App() {
         if (!item?.svg) throw new Error('The copied decal is no longer available.');
         return { ...p, width: p.rotation ? item.height : item.width, height: p.rotation ? item.width : item.height };
       });
-      const pasted = placePaste(copies, placements, pageIndex, layout.pageCount, { ...page, ...packing, testSquare });
+      const pasted = packing.autoRepack ? copies : placePaste(copies, placements, pageIndex, layout.pageCount, { ...page, ...packing, testSquare });
       const next = appendPrintCopies(items, pasted);
       rememberEdit();
       setItems(next.items);
@@ -543,14 +622,17 @@ export default function App() {
     setItems(removePrintCopies(items, layout, copies));
     setPrintSelection([]);
   }
-  function packOutside() {
+  function packDecals(scope) {
     try {
-      const changes = packOverflow(layout, page, { ...packing, reserveBottom: reserve });
+      const pack = scope === 'all' ? repackAll : packOverflow;
+      const changes = pack(layout, page, { ...packing, reserveBottom: reserve });
       if (!changes.length) return notify('These decals are too large. Try larger paper, smaller margins or a smaller decal size.', 'error');
-      placeCopies(changes);
+      rememberEdit();
+      setItems(applyPrintPositions(items, changes));
       setPageIndex(changes[0].page);
       setPrintSelection([changes[0].instanceId]);
-      notify(`Packed ${changes.length} of ${layout.unplaced.length}. Undo restores the previous positions.`);
+      const result = scope === 'all' ? 'Repacked all decals' : `Packed ${changes.length} of ${layout.unplaced.length}`;
+      notify(`${result}. Undo restores the previous positions.`);
     } catch (error) { notify(error.message, 'error'); }
   }
   function selectListItem(item, event) {
@@ -587,33 +669,45 @@ export default function App() {
     setItems(previous => applyPrintPositions(previous, [{ ...position, [axis]: Number(value) }]));
   }
   const activeIds = printing ? printIds : selectedIds;
+  const colorItem = printing ? items.find(item => item.id === printSelected?.id) : selected;
+  const colorEditor = colorItem && activeIds.size === 1 && <DecalColor key={`${sourceVersion.current}-${colorItem.id}`} item={colorItem}
+    disabled={!!busy} onChange={(colorOverrides, continuous) => {
+      if (!continuous) rememberEdit();
+      updateItem(colorItem.id, { colorOverrides });
+    }}/>;
   const resizing = dragStart.current?.kind === 'resize';
   const activeBox = resizing && drag ? drag : selected?.box;
   const sourceScale = source ? sourceFitWidth * zoom / (100 * source.width) : 1;
   const labelAbove = activeBox && activeBox.y * sourceScale >= 42;
   const fullImage = source && { x: 0, y: 0, width: source.width, height: source.height };
+  const wholeReference = !!reference && reference.width === source.width && reference.height === source.height;
+  const referenceHint = wholeReference ? 'Whole image selected' : reference ? 'Drag to redraw the area' : 'Draw a reference area';
   const draftScale = measured ? Number(knownSize) / reference[axis] : null;
-  const exportWarning = !mmPerPixel ? 'Set the real size in step 1 before printing.'
-    : waitingCount ? `${waitingCount} awaiting rebuild. Rebuild in step 2 or uncheck them here.`
+  const dimensions = draftScale && {
+    width: format(source.width * draftScale), height: format(source.height * draftScale),
+  };
+  const exportWarning = !mmPerPixel ? 'Set the real size in Image setup before printing.'
+    : waitingCount ? `${waitingCount} awaiting rebuild. Rebuild in Decal creation or uncheck them here.`
     : !printableItems.length ? 'Include a rebuilt decal to export a sheet.'
     : layout.error || (layout.unplaced.length ? 'Some decals are outside the print area. Pack them or adjust their size or position.' : '');
 
-  return <div className="app-shell studio" onDragOver={event => event.preventDefault()} onDrop={event => { event.preventDefault(); if (!busy && !batch) importFile(event.dataTransfer.files[0]); }}>
+  return <div className={measuring ? "app-shell studio image-setup" : "app-shell studio"} onDragOver={event => event.preventDefault()} onDrop={event => { event.preventDefault(); if (!busy && !batch) importFile(event.dataTransfer.files[0]); }}>
     <header className="app-header">
       <div className="brand"><span className="brand-icon"><Layers size={23} strokeWidth={1.6}/></span><span>decal<span className="brand-light">studio</span></span></div>
-      <nav className="step-nav" aria-label="Workflow">
+      {!measuring && <nav className="step-nav" aria-label="Workflow">
         {STEPS.map((title, index) => {
           const number = index + 1;
-          const done = number === 1 ? !!mmPerPixel : number === 2 && !!printableItems.length && !waitingCount;
+          const done = number === 1 && !!printableItems.length && !waitingCount;
           return <button key={title} aria-current={step === number ? 'step' : undefined}
             className={done ? 'complete' : ''} disabled={!!busy} onClick={() => goToStep(number)}>
             <span>{done && step !== number ? <Check size={15}/> : number}</span>{title}
           </button>;
         })}
-      </nav>
+      </nav>}
       <nav className="header-actions" aria-label="Project">
+        {!measuring && <Button icon={Ruler} className="quiet" disabled={!!busy} onClick={adjustImage} title="Adjust crop and real size">Image setup</Button>}
         <Button icon={Layers} disabled={!!busy} onClick={() => setComposer(true)}>PDF Composer</Button>
-        <Button icon={FolderOpen} className="quiet" disabled={!!busy} onClick={() => projectInput.current.click()} aria-label="Open project" title="Open project">Open</Button>
+        <Button icon={FolderOpen} className="quiet" disabled={!!busy} onClick={() => projectInput.current.click()} aria-label="Open project" title="Open project">{measuring ? "Open project" : "Open"}</Button>
         <Button icon={Save} className="outline" disabled={!source || !!busy} onClick={saveProject} aria-label="Save project" title="Save project">Save</Button>
         <button className="icon-button" title="Settings" aria-label="Settings" onClick={() => setSettingsOpen(true)}><Settings2 size={19}/></button>
         <button className="icon-button" title="How to use Decal Studio" aria-label="Help" onClick={() => setHelp(true)}><HelpCircle size={19}/></button>
@@ -623,32 +717,17 @@ export default function App() {
       <PdfComposer open={composer} onClose={() => setComposer(false)}/>
     </React.Suspense>}
 
-    <Workspace rightPanel={printing ? 'print' : reviewing ? 'detail' : null}>
-      <aside id="preparation-tools" className="settings-panel">
-        <h2 className="dock-title">{measuring ? <><FileImage/>Image setup</> : creating ? <><Crop/>Create decals</> : <><Layers/>Decals on sheet</>}</h2>
+    <Workspace setup={measuring} rightPanel={printing ? 'print' : reviewing ? 'detail' : null}>
+      {measuring ? <ImageSetup source={source} adjusting={adjusting} busy={!!busy}
+        onUpload={() => fileInput.current.click()} onCrop={openCrop} onRestore={cropUndo && restorePicture}
+        reference={reference} whole={wholeReference} onReference={box => { setReference(box); setSetupTool('reference'); }}
+        axis={axis} onAxis={setAxis} knownSize={knownSize} onSize={setKnownSize}
+        dimensions={dimensions} onFinish={finishSetup}>
+        <DecalQueue queue={queue}/>
+      </ImageSetup> : <aside id="preparation-tools" className="settings-panel">
+        <h2 className="dock-title">{creating ? <><Crop/>Create decals</> : <><Layers/>Decals on sheet</>}</h2>
         <DecalQueue queue={queue}/>
         <div className="settings-scroll" key={step}>
-        {measuring ? <>
-          <section className="setting-section">
-            <h2>Source image</h2>
-            <button className="upload-card" onClick={() => fileInput.current.click()} disabled={!!busy}>
-              <Upload size={19}/><strong>Upload image</strong><small>or drop a JPG, PNG, WebP or BMP</small>
-            </button>
-            {source && <div className="file-info"><FileImage size={17}/><div><strong>{source.name}</strong><span>{source.width} × {source.height} px</span></div><span className="tiny-tag">{source.url === '/demo-sheet.jpg' ? 'DEMO' : 'LOCAL'}</span></div>}
-            <Button icon={Crop} className="outline full source-crop-button" disabled={!image || !!busy} onClick={openCrop}>Crop picture</Button>
-            {cropUndo && <button className="text-button restore-picture" disabled={!!busy} onClick={restorePicture}><Undo2 size={12}/>Restore uncropped picture</button>}
-          </section>
-          <section className="setting-section reference-section">
-            <h2>Set real size</h2>
-            <p className="section-copy">Drag a rectangle around a feature you can measure, or use the whole image.</p>
-            <Button icon={Ruler} className={`full ${tool === 'reference' ? 'tool-active' : 'outline'}`} onClick={() => setTool('reference')} disabled={!!busy}>Draw reference area</Button>
-            <button className="text-button full-image" disabled={!source || !!busy} onClick={() => { setReference(fullImage); setTool('reference'); }}>Use whole image as reference</button>
-            {reference && <div className="reference-dimensions"><Square size={13}/>{reference.width} × {reference.height} px selected</div>}
-            <div className="field-label">Known measurement</div>
-            <div className="measure-input"><select value={axis} aria-label="Reference dimension" onChange={event => setAxis(event.target.value)}><option value="width">Width</option><option value="height">Height</option></select><input aria-label="Known measurement" type="number" min="0.01" max="10000" step="0.1" value={knownSize} onChange={event => setKnownSize(event.target.value)}/><span>mm</span></div>
-            {draftScale && <div className="calibration-result"><Ruler size={15}/>Image size · {format(source.width * draftScale)} × {format(source.height * draftScale)} mm</div>}
-          </section>
-        </> : <>
           {creating && <section className="setting-section">
             <h2>Select markings</h2>
             <p className="section-copy">Draw a decal or auto-detect markings. Drag a handle to resize. In Select mode, drag a box or use Shift or Ctrl to select several.</p>
@@ -665,7 +744,7 @@ export default function App() {
             </Button>
           </div>}
           {!items.length ? <div className="empty-list"><Layers size={26}/><strong>No decals yet</strong>
-            <p>{creating ? 'Select a marking to preview and rebuild it here.' : 'Create a decal in step 2 to add it to the sheet.'}</p>
+            <p>{creating ? 'Select a marking to preview and rebuild it here.' : 'Add a marking in Decal creation to include it on the sheet.'}</p>
           </div> : <>
           {activeIds.size > 1 ? <div className="multi-actions">
             <div><strong>{activeIds.size} selected</strong>
@@ -701,34 +780,30 @@ export default function App() {
           </section>}
           {printing && printSelected && <section className="setting-section selected-settings">
             <h2>{printSelected.name}</h2>
+            {colorEditor}
             {mmPerPixel && <>
               <div className="two-fields"><NumberField label="Width" value={format(printSelected.width)} disabled={!mmPerPixel || !!busy} onChange={value => { if (Number(value) > 0 && Number(value) <= 2000) updateItem(printSelected.id, { scale: Number(value) / (printSelected.box.width * mmPerPixel) }); }}/><NumberField label="Height" value={format(printSelected.height)} disabled={!mmPerPixel || !!busy} onChange={value => { if (Number(value) > 0 && Number(value) <= 2000) updateItem(printSelected.id, { scale: Number(value) / (printSelected.box.height * mmPerPixel) }); }}/></div>
               <div className="locked-note"><LockKeyhole size={11}/>Proportions locked · follows your reference</div>
-              <div className="two-fields">{['x', 'y'].map(axis => <NumberField key={axis} label={`Print ${axis.toUpperCase()}`}
+              {!packing.autoRepack && <><div className="two-fields">{['x', 'y'].map(axis => <NumberField key={axis} label={`Print ${axis.toUpperCase()}`}
                 value={format(printPosition?.[axis] ?? printSelected.printPosition?.[axis] ?? (packing.margin + printSelected.box[axis] * mmPerPixel))}
                 min={0} disabled={!!busy} onChange={value => changePrintPosition(axis, value)}/>)}</div>
               <button className="text-button source-position-reset" disabled={(!printSelected.printPosition && !printSelected.copyPositions) || !!busy}
-                onClick={() => { rememberEdit(); updateItem(printSelected.id, { printPosition: undefined, copyPositions: undefined }); }}>Reset to source position</button>
+                onClick={() => { rememberEdit(); updateItem(printSelected.id, { printPosition: undefined, copyPositions: undefined }); }}>Reset to source position</button></>}
             </>}
             <NumberField label="Copies" value={printSelected.quantity} min={1} max={100} step={1} unit="qty" disabled={!!busy} onChange={value => {
               const quantity = Math.floor(Number(value));
               updateItem(printSelected.id, { quantity, copyPositions: printSelected.copyPositions?.slice(0, quantity) });
               if (quantity < printSelected.quantity) setPrintSelection([printSelected.id + '-1']);
             }}/>
-            <p className="copy-position-note">Increasing Copies adds sheets. Use Ctrl+C and Ctrl+V in the preview to paste on this sheet.</p>
+            <p className="copy-position-note">{packing.autoRepack ? 'Copies fill available space before starting a new sheet.' : 'Increasing Copies adds sheets. Use Ctrl+C and Ctrl+V in the preview to paste on this sheet.'}</p>
           </section>}
-        </>}
         </div>
         <div className="step-actions">
-          {measuring ? <Button className="primary full" disabled={!measured || !!busy} onClick={() => goToStep(2)}>
-            {!calibration || sizeChanged ? 'Apply measurement & continue' : 'Next · Decal creation'} <ArrowRight size={16}/>
-          </Button> : <>
-            {creating && !mmPerPixel && <p>Set the real size in step 1 before printing.</p>}
-            {creating && <Button className="primary full" disabled={!items.length || !!busy} onClick={() => goToStep(3)}>Next · Print preparation <ArrowRight size={16}/></Button>}
-            <Button icon={ArrowLeft} className="quiet full" disabled={!!busy} onClick={() => goToStep(step - 1)}>{STEPS[step - 2]}</Button>
-          </>}
+          {creating
+            ? <Button className="primary full" disabled={!items.length || !!busy} onClick={() => goToStep(2)}>Next · Print preparation <ArrowRight size={16}/></Button>
+            : <Button icon={ArrowLeft} className="quiet full" disabled={!!busy} onClick={() => goToStep(1)}>{STEPS[0]}</Button>}
         </div>
-      </aside>
+      </aside>}
 
       <section className={printing ? 'editor-panel hidden' : 'editor-panel'} aria-label="Source image">
         <div className="canvas-toolbar">
@@ -738,13 +813,15 @@ export default function App() {
             {measuring ? <button className={tool === 'reference' ? 'active' : ''} title="Draw a measured reference" aria-label="Reference tool" onClick={() => setTool('reference')}><Ruler size={17}/></button>
               : <button className={tool === 'extract' ? 'active' : ''} title="Draw a whole decal" aria-label="Extract tool" onClick={() => setTool('extract')}><Crop size={17}/></button>}
           </div>
-          <span className="toolbar-hint">{tool === 'select' ? 'Click or drag a box to select' : tool === 'reference' ? 'Draw a reference area' : tool === 'pan' ? 'Drag to move the picture' : 'Draw a complete decal'}</span>
+          <span className="toolbar-hint">{tool === 'select' ? 'Click or drag a box to select' : tool === 'reference' ? referenceHint : tool === 'pan' ? 'Drag to move the picture' : 'Draw a complete decal'}</span>
           {creating && <button className="icon-button delete-zones" disabled={!selection.length || !!busy} onClick={deleteSelection}
             aria-label="Delete selected decal zones" title={selection.length > 1 ? 'Delete ' + selection.length + ' selected zones' : 'Delete selected zone'}><Trash2 size={16}/></button>}
           <div className="zoom-controls"><button aria-label="Zoom out" disabled={zoom <= 10} onClick={() => changeCanvasZoom(zoomRef.current / 1.25)}><ZoomOut size={15}/></button><span>{format(zoom, 0)}%</span><button aria-label="Zoom in" disabled={zoom >= 1600} onClick={() => changeCanvasZoom(zoomRef.current * 1.25)}><ZoomIn size={15}/></button><button aria-label="Fit image" title="Fit image" onClick={() => { pendingZoomAnchor.current = null; setZoom(100); requestAnimationFrame(() => { if (sourceArea.current) { sourceArea.current.scrollLeft = 0; sourceArea.current.scrollTop = 0; } }); }}><Maximize size={14}/></button></div>
         </div>
         <div ref={sourceArea} className="source-scroll">
           {source && <div ref={imageFrame} className={`image-frame ${tool === 'pan' ? 'panning' : ''}`} style={{ width: sourceFitWidth * zoom / 100, aspectRatio: `${source.width}/${source.height}` }}>
+            {measuring && <ImageDimensions width={dimensions ? dimensions.width + ' mm' : source.width + ' px'}
+              height={dimensions ? dimensions.height + ' mm' : source.height + ' px'}/>}
             <img className="source-image" src={source.url} alt="Decal sheet source" draggable="false"/>
             <svg className={`source-overlay ${tool === 'select' ? 'is-selecting' : ''}`} viewBox={`0 0 ${source.width} ${source.height}`} onPointerDown={pointerDown} onPointerMove={pointerMove} onPointerUp={pointerUp} onPointerCancel={() => { dragStart.current = null; panStart.current = null; setDrag(null); }}>
               {creating && items.map(item => <g key={item.id} data-decal-id={item.id} role="button" tabIndex={0}
@@ -756,7 +833,7 @@ export default function App() {
               </g>)}
               {creating && activeBox && selection.length === 1 && tool !== 'pan' &&
                 <ResizeHandles box={activeBox} size={8 / sourceScale}/>}
-              {measuring && reference && <g className="reference-region"><rect {...reference}/><rect className="label-bg" x={reference.x} y={Math.max(0, reference.y - 24)} width={145} height={23}/><text x={reference.x + 7} y={Math.max(16, reference.y - 8)}>REFERENCE · {reference[axis]} px</text></g>}
+              {measuring && reference && !drag && <rect className="setup-selection" fill={wholeReference ? 'none' : '#00b48a24'} {...reference}/>}
               {drag && !resizing && <rect className={`drag-region ${tool === 'reference' ? 'reference-drag' : ''}`} {...drag}/>}
             </svg>
             {creating && activeBox && selection.length === 1 && tool !== 'pan' &&
@@ -779,7 +856,14 @@ export default function App() {
           <h2 className="dock-title">Detail &amp; rebuild<span>{selected?.name}</span>
             <button className="icon-button" aria-label="Close detail panel" onClick={() => setDetailOpen(false)}><X size={17}/></button>
           </h2>
-          <DecalComparison item={selected}/>
+          <DecalComparison item={physicalItems.find(item => item.id === selectedId)}/>
+          {reviewing && <DecalReferences key={selected.id} item={selected} disabled={!!busy || !!pending}
+            onAdd={addReferences} onRemove={index => {
+              const references = selected.references.filter((_, i) => i !== index);
+              rememberEdit();
+              updateItem(selected.id, { references: references.length ? references : undefined });
+            }}/>}
+          {reviewing && colorEditor}
           <div className="detail-selection-actions">{selected ? <><Button icon={selected.included === false ? Plus : X} className={selected.included === false ? 'primary' : 'outline'} disabled={!!busy} onClick={() => setPrintInclusion(selected.id, selected.included === false)}>{selected.included === false ? 'Add to print' : 'Remove from print'}</Button><span>{selected.included === false ? 'Detected only · not printed' : !selected.svg ? 'Selected for print · rebuild required' : `${selected.quantity} ${selected.quantity === 1 ? 'copy' : 'copies'} included in the sheet`}</span></> : <span>Click a detected decal on the picture to preview it.</span>}</div>
           <VisionRebuild ref={rebuildEditor} key={`${sourceVersion.current}-${selectedId}-${rebuildRevision}`}
             item={selected} settings={vision} disabled={!!busy} pending={pending} queued={pending !== queue.active}
@@ -794,15 +878,23 @@ export default function App() {
           showGuides={showGuides} warning={exportWarning} selection={printSelection}
           onSelect={setPrintSelection} onMove={placeCopies} onPaste={pasteCopies} onDelete={deleteCopies} busy={!!busy}/>
       <aside id="print-tools" className="print-panel">
-        <h2 className="dock-title"><Download/>Paper &amp; export</h2>
+        <div className="dock-title">
+          <Download/><h2>Paper &amp; export</h2>
+          <Button icon={Layers} disabled={!!busy || packing.autoRepack || (!layout.placements.length && !layout.unplaced.length)}
+            title="Rearrange all printable copies across sheets at their current size" onClick={() => packDecals('all')}>Repack all</Button>
+        </div>
         <div className="print-settings"><div className="paper-row"><label>Paper size<select aria-label="Paper size" value={pagePreset} onChange={event => changePagePreset(event.target.value)}><option value="a4">A4 · 210 × 297 mm</option><option value="a5">A5 · 148 × 210 mm</option><option value="letter">Letter · 216 × 279 mm</option><option value="custom">Custom size</option></select></label><button className="icon-button paper-rotate" title="Rotate page" aria-label="Rotate page" onClick={() => { setPage({ width: page.height, height: page.width }); setPagePreset('custom'); }}><RotateCw size={17}/></button></div>{pagePreset === 'custom' && <div className="two-fields"><NumberField label="Page width" min={30} value={page.width} onChange={value => { if (Number(value) >= 30 && Number(value) <= 2000) setPage(previous => ({ ...previous, width: Number(value) })); }}/><NumberField label="Page height" min={30} value={page.height} onChange={value => { if (Number(value) >= 30 && Number(value) <= 2000) setPage(previous => ({ ...previous, height: Number(value) })); }}/></div>}<NumberField label="Page margin" value={packing.margin} min={0} max={100} onChange={value => setPacking(previous => ({ ...previous, margin: Math.max(0, Math.min(100, Number(value) || 0)) }))}/>
-          {layout.unplaced.length > 0 ? <div className="packing-options">
-            <strong>{layout.unplaced.length} outside the print area</strong>
-            <p>Keep placed decals fixed and use extra sheets if needed. Sizes stay unchanged.</p>
+          <div className="packing-options">
             <NumberField label="Cutting gap" value={packing.gap} min={0} max={50} onChange={value => setPacking(previous => ({ ...previous, gap: Number(value) }))}/>
             <label><input type="checkbox" checked={packing.allowRotation} onChange={event => setPacking(previous => ({ ...previous, allowRotation: event.target.checked }))}/> Allow 90° rotation</label>
-            <Button className="outline full" icon={Layers} disabled={!!busy} onClick={packOutside}>Pack outside decals</Button>
-          </div> : <p className="fixed-layout-note">Drag decals to position them. Use the wheel to zoom and the middle button to pan.</p>}
+            <label><input type="checkbox" checked={!!packing.autoRepack} disabled={!!busy} onChange={event => toggleAutoRepack(event.target.checked)}/> Auto-repack on changes</label>
+            {!packing.autoRepack && layout.unplaced.length > 0 && <>
+              <strong>{layout.unplaced.length} outside the print area</strong>
+              <p>Keep placed decals fixed and use extra sheets if needed. Sizes stay unchanged.</p>
+              <Button className="outline full" icon={Layers} disabled={!!busy} onClick={() => packDecals('outside')}>Pack outside decals</Button>
+            </>}
+          </div>
+          {!layout.unplaced.length && <p className="fixed-layout-note">{packing.autoRepack ? 'Paper, spacing and decal changes repack all copies. Drag a decal to switch to manual placement.' : 'Drag decals to position them. Use the wheel to zoom and the middle button to pan.'}</p>}
         </div>
         <div className="print-bottom"><div className="packing-stats"><div><strong>{layout.placements.length}</strong><span>total prints</span></div><div><strong>{layout.pageCount || '—'}</strong><span>{layout.pageCount === 1 ? 'sheet' : 'sheets'}</span></div><div><strong>{format(layout.utilization * 100, 1)}<small>%</small></strong><span>paper used</span></div></div>
           <div className="paper-mode"><span>Decal film</span><div className="segmented"><button className={paper === 'clear' ? 'active' : ''} onClick={() => setPaper('clear')}>Clear</button><button className={paper === 'white' ? 'active' : ''} onClick={() => setPaper('white')}>White</button></div></div><div className="paper-note"><span className="info-circle">i</span><p>{paper === 'clear' ? 'A standard home printer leaves white areas transparent on clear film.' : 'White film supplies the white. Trim closely around each finished decal.'}</p></div>
@@ -817,19 +909,19 @@ export default function App() {
     </Workspace>
     <input ref={fileInput} className="hidden" type="file" accept="image/png,image/jpeg,image/webp,image/bmp" onChange={event => { importFile(event.target.files[0]); event.target.value = ''; }}/>
     <input ref={projectInput} className="hidden" type="file" accept=".json,.decal.json" onChange={event => { openProject(event.target.files[0]); event.target.value = ''; }}/>
-    {pendingCrop && <CropDialog key={pendingCrop.id} image={pendingCrop.image} name={pendingCrop.name} isUploaded={pendingCrop.uploaded} onApply={applyPictureCrop} onKeepOriginal={keepFullPicture} onCancel={() => setPendingCrop(null)} busy={!!busy}/>}
+    {pendingCrop && <CropDialog key={pendingCrop.id} image={pendingCrop.image} name={pendingCrop.name} isUploaded={pendingCrop.uploaded} onApply={applyPictureCrop} onCancel={() => setPendingCrop(null)} busy={!!busy}/>}
     {notice && <div className={`toast ${notice.type}`} role="status">{notice.type === 'error' ? <HelpCircle size={18}/> : <Check size={18}/>}<span>{notice.text}</span><button aria-label="Dismiss message" onClick={() => setNotice(null)}><X size={15}/></button></div>}
-    {settingsOpen && <VisionSettings settings={vision} onSave={(data, action) => { setVision(data); notify(action === 'remove' ? 'API key removed.' : 'Settings saved.'); }} onClose={() => setSettingsOpen(false)}/>}
+    {settingsOpen && <VisionSettings settings={vision} onSave={settingsSaved} onClose={() => setSettingsOpen(false)}/>}
     {batch && <BatchRebuild {...batch} settings={vision} onStart={(plan, analyseOnly) => { queue.enqueue(plan, analyseOnly); setBatch(null); }} onClose={() => setBatch(null)}/>}
     {busy && <div className="busy-indicator" role="status"><LoaderCircle size={17} className="spin"/>{busy}</div>}
     {help && <div className="modal-backdrop" onClick={() => setHelp(false)}>
       <div className="help-modal" role="dialog" aria-modal="true" aria-label="Getting started" onClick={event => event.stopPropagation()}>
         <button className="icon-button close-modal" aria-label="Close help" onClick={() => setHelp(false)}><X size={20}/></button>
         <h2>From picture to print</h2>
+        <div className="help-note"><strong>Image setup</strong><br/>Upload and crop your image. Draw around a known feature or use the whole image. Enter its real width or height in millimetres and continue. To adjust it later, choose Image setup in the header.</div>
         <ol>
-          <li><strong>{STEPS[0]}</strong><p>Upload an image and crop it if needed. Draw around a known feature or use the whole image. Enter its real width or height in millimetres and continue.</p></li>
-          <li><strong>{STEPS[1]}</strong><p>Draw a decal or use Auto-detect. Select a region and choose Analyse decal. Check the lettering and design, then choose Confirm &amp; rebuild. The result applies automatically. Use Undo to revert it. Use Rebuild all decals to process multiple crops automatically. Rebuilding requires an API key in Settings.</p></li>
-          <li><strong>{STEPS[2]}</strong><p>Choose paper and film. Check the decals to include, adjust their size, position and copies, then export. Print the PDF at Actual size / 100% and verify the 10 mm test square.</p></li>
+          <li><strong>{STEPS[0]}</strong><p>Draw a decal or use Auto-detect. Select a region and choose Analyse decal. Check the lettering and design, then choose Confirm &amp; rebuild. The result applies automatically. Use Undo to revert it. Use Rebuild all decals to process multiple crops automatically. Rebuilding requires an API key in Settings.</p></li>
+          <li><strong>{STEPS[1]}</strong><p>Choose paper and film. Check the decals to include, adjust their size, position and copies, then export. Print the PDF at Actual size / 100% and verify the 10 mm test square.</p></li>
         </ol>
         <div className="help-note">Zoom with the wheel and pan with the middle mouse button. Close the detail panel for a wider view and select a decal to reopen it.</div>
         <Button className="primary full" onClick={() => setHelp(false)}>Back to the workbench</Button>

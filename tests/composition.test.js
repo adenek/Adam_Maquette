@@ -34,7 +34,7 @@ test('keep positions groups each source page independently and packs the groups 
 test('bulk quantities preserve existing positions and groups, and reject oversize copies', () => {
   const copies = arrange(newCopies(regions, 0, false), settings);
   copies[0].locked = true;
-  const more = setQuantities(copies, regions, 3, settings);
+  const more = setQuantities(copies, regions, 3, { ...settings, autoRepack: false });
   assert.equal(more.length, 9);
   assert.deepEqual(more.slice(0, 3), copies);
   assert.equal(layoutProblem(more, settings), '');
@@ -45,6 +45,30 @@ test('bulk quantities preserve existing positions and groups, and reject oversiz
   assert.throws(() => arrange(more.slice(1), { ...settings, width: 18 }), /too large/);
   assert.match(layoutProblem([copies[0], copies[0]], settings), /overlap/);
   assert.equal(compactSheets([{ page: 5 }, { page: 2 }])[0].page, 1);
+});
+
+test('auto-repacking fills gaps around locked decals and refuses collisions inside groups', async () => {
+  const copies = newCopies(regions, 0, false);
+  copies[0].locked = true;
+  copies[1].page = 1;
+  const next = setQuantities(copies, regions, 2, { ...settings, gap: 8 });
+  assert.equal(next.length, 6);
+  assert.deepEqual(next[0], copies[0]);
+  assert.ok(next.every(p => p.page === 0));
+  assert.equal(layoutProblem(next, { ...settings, gap: 8 }), '');
+  const grouped = newCopies(regions, 0, true);
+  assert.throws(() => arrange(grouped, { ...settings, gap: 11 }), /Ungroup/);
+  assert.equal(grouped[1].x, 40);
+  await assert.rejects(composePdf({ copies, settings }), /overlap/);
+});
+
+test('saved compositions keep auto-repack preferences, older files keep manual placement', () => {
+  const raw = { version: 1, regions, copies: newCopies(regions, 0, true), settings: { ...settings } };
+  assert.equal(validateComposition(raw, pages).settings.autoRepack, true);
+  delete raw.settings.autoRepack;
+  assert.equal(validateComposition(raw, pages).settings.autoRepack, false);
+  raw.settings.autoRepack = 'yes';
+  assert.throws(() => validateComposition(raw, pages), /Invalid/);
 });
 
 test('sheet limits and test square reserve are respected without shrinking', () => {

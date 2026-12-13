@@ -1,7 +1,8 @@
-import { packItems } from './geometry.js';
+import { packItems, spacingProblem } from './geometry.js';
+export { intersects } from './geometry.js';
 
 export const uid = () => crypto.randomUUID();
-export const defaults = { width: 210, height: 297, margin: 5, gap: 2, testSquare: true, allowRotation: true };
+export const defaults = { width: 210, height: 297, margin: 5, gap: 2, testSquare: true, allowRotation: true, autoRepack: true };
 const eps = 0.00001;
 const bottom = settings => settings.height - settings.margin - (settings.testSquare ? 16 : 0);
 
@@ -11,26 +12,16 @@ export function validBox(box, page) {
     && box.x + box.width <= page.width + 0.001 && box.y + box.height <= page.height + 0.001;
 }
 
-export function intersects(a, b, gap = 0) {
-  return a.x < b.x + b.width + gap - eps && b.x < a.x + a.width + gap - eps
-    && a.y < b.y + b.height + gap - eps && b.y < a.y + a.height + gap - eps;
-}
-
 export function layoutProblem(copies, settings) {
   const { width, margin, gap } = settings;
   if (width <= 2 * margin || bottom(settings) <= margin) return 'Reduce the margin or use larger paper.';
   if (copies.length > 2000) return 'Use up to 2,000 printed copies.';
-  for (let i = 0; i < copies.length; i++) {
-    const p = copies[i];
+  for (const p of copies) {
     if (p.page >= 100) return 'Use up to 100 sheets.';
     if (p.x < margin - eps || p.y < margin - eps || p.x + p.width > width - margin + eps
         || p.y + p.height > bottom(settings) + eps) return 'A decal is outside the printable area on sheet ' + (p.page + 1) + '.';
-    for (let j = 0; j < i; j++) {
-      const q = copies[j];
-      if (p.page === q.page && intersects(p, q, gap)) return 'Decals overlap or need more cutting space on sheet ' + (p.page + 1) + '.';
-    }
   }
-  return '';
+  return spacingProblem(copies, gap);
 }
 
 export function bounds(items) {
@@ -64,7 +55,12 @@ export function arrange(copies, settings, only) {
   const moving = new Map();
   for (const [id, members] of groups(copies)) {
     if (members.some(p => p.locked || (only && !only.has(p.id)))) fixedPlacements.push(...members);
-    else moving.set(id, members);
+    else {
+      if (members.length > 1 && spacingProblem(members, settings.gap)) {
+        throw new Error('Decals inside a group need more space. Ungroup them or reduce the cutting gap.');
+      }
+      moving.set(id, members);
+    }
   }
   const problem = layoutProblem(fixedPlacements, settings);
   if (problem) throw new Error(problem + ' Move or unlock fixed decals first.');
@@ -81,7 +77,7 @@ export function arrange(copies, settings, only) {
   }
   const next = copies.map(p => results.get(p.id) ?? p);
   const warning = layoutProblem(next, settings);
-  if (warning) throw new Error(warning + ' Check the gap within groups.');
+  if (warning) throw new Error(warning);
   return next;
 }
 
@@ -114,7 +110,7 @@ export function setQuantities(copies, regions, quantity, settings) {
   });
   if (keep.length + Array.from(left.values()).reduce((a, b) => a + b, 0) > 2000) throw new Error('Use up to 2,000 printed copies.');
   const extra = newCopies(regions.flatMap(r => Array(left.get(r.id)).fill(r)), 0, false);
-  return arrange([...keep, ...extra], settings, new Set(extra.map(p => p.id)));
+  return arrange([...keep, ...extra], settings, settings.autoRepack ? undefined : new Set(extra.map(p => p.id)));
 }
 
 export function compactSheets(copies) {
@@ -129,6 +125,11 @@ export function validateComposition(raw, pages) {
     || raw.regions.length > 5000 || raw.copies.length > 2000) fail();
   const settings = {};
   for (const [key, value] of Object.entries(defaults)) {
+    // Older compositions were arranged manually.
+    if (key === 'autoRepack' && raw.settings?.[key] === undefined) {
+      settings.autoRepack = false;
+      continue;
+    }
     const input = raw.settings?.[key];
     const dimension = key === 'width' || key === 'height';
     if (typeof value === 'boolean' ? typeof input !== 'boolean'

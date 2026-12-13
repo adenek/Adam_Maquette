@@ -1,4 +1,4 @@
-import { packItems } from './geometry.js';
+import { packItems, spacingProblem } from './geometry.js';
 import { bounds, intersects } from './composition.js';
 
 const EPSILON = 1e-8;
@@ -82,17 +82,33 @@ function finite(value, label, minimum, positive = false) {
 }
 
 // Return just the new positions, so packing is a single undoable edit.
-export function packOverflow(layout, page, options = {}) {
-  const overflow = layout.unplaced.map(copy => ({
+function packCopies(copies, fixedPlacements, page, options) {
+  const items = copies.map(copy => ({
     id: copy.id, instanceId: copy.instanceId,
     width: copy.rotation ? copy.height : copy.width,
     height: copy.rotation ? copy.width : copy.height,
   }));
-  const packed = packItems(overflow, {
+  const packed = packItems(items, {
     width: page.width, height: page.height - (options.reserveBottom ?? 16),
-  }, { ...options, fixedPlacements: layout.placements });
+  }, { ...options, fixedPlacements });
   if (packed.pageCount > 100) throw new RangeError('Packing would exceed 100 sheets. Reduce copies or use larger paper.');
-  return packed.placements.slice(layout.placements.length);
+  const problem = spacingProblem(packed.placements, options.gap ?? 2);
+  if (problem) throw new RangeError(problem + ' Use Repack all.');
+  return packed.placements.slice(fixedPlacements.length);
+}
+
+export function packOverflow(layout, page, options = {}) {
+  return packCopies(layout.unplaced, layout.placements, page, options);
+}
+
+export function repackAll(layout, page, options = {}) {
+  const copies = [...layout.placements, ...layout.unplaced];
+  const changes = packCopies(copies, [], page, options);
+  // A skipped copy could overlap the new layout at its previous position.
+  if (changes.length !== copies.length) {
+    throw new RangeError('Some decals cannot fit. Check paper size, margins and rotation. Positions are unchanged.');
+  }
+  return changes;
 }
 
 export function applyPrintPositions(items, changes) {
@@ -114,7 +130,8 @@ export function applyPrintPositions(items, changes) {
 }
 
 /**
- * Preserve calibrated positions unless the user has placed a decal or copy.
+ * Preserve calibrated positions unless the user has placed a decal or copy
+ * or enabled automatic packing.
  * By default, copies repeat on separate pages at the same physical position.
  */
 export function layoutAtSourcePositions(items, page, options = {}) {
@@ -157,6 +174,23 @@ export function layoutAtSourcePositions(items, page, options = {}) {
       printPosition: item.printPosition, copyPositions: item.copyPositions };
   });
 
+  // Use native dimensions and stable source order on each automatic pass.
+  // Previously rotated or positioned copies must not influence the next fit.
+  if (options.autoRepack) {
+    const packed = packItems(active, { width: pageWidth, height: pageHeight - reserveBottom }, {
+      margin, gap: options.gap, allowRotation: options.allowRotation,
+    });
+    if (packed.pageCount > 100) throw new RangeError('Packing would exceed 100 sheets. Reduce copies or use larger paper.');
+    if (!packed.unplaced.length) {
+      const conflict = spacingProblem(packed.placements, options.gap ?? 2);
+      if (conflict) throw new RangeError(conflict);
+      return packed;
+    }
+    // Keep every copy at its previous position if a full repack fails.
+    const previous = layoutAtSourcePositions(items, page, { ...options, autoRepack: false });
+    return { ...previous, error: 'Some decals cannot fit. Check paper size, margins and rotation.' };
+  }
+
   const placements = [];
   const unplaced = [];
   let pageCount = 0;
@@ -184,8 +218,10 @@ export function layoutAtSourcePositions(items, page, options = {}) {
       }
     }
   }
+  const conflict = spacingProblem(placements, options.gap);
   return {
     placements, pageCount, unplaced,
+    ...(conflict && { error: conflict + ' Use Repack all or adjust the positions.' }),
     utilization: pageCount ? Math.min(1, usedArea / (availableWidth * availableHeight * pageCount)) : 0,
   };
 }
