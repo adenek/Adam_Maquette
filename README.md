@@ -62,6 +62,8 @@ Check the decals to include and rebuild or uncheck any unfinished selections. Ch
 
 Drag a decal to place it. Drag a box on the sheet to select several, Shift-click to add or Ctrl-click to toggle. Drag any selected decal to move the group. Use the wheel to zoom, the middle mouse button to pan and **Fit sheet** to reset the view. Zoom does not affect the printed size.
 
+In the print preview, select one or more decals on the sheet and press **Ctrl+C** to copy them. Press **Ctrl+V** to paste on the current sheet. If the selection needs more space, the app adds a sheet. **Delete** removes the selected print copies and keeps the source artwork. These shortcuts also work in PDF Composer’s **Print** tab.
+
 If decals fall outside the print area, choose **Pack outside decals**. Set the cutting gap and choose whether to allow 90° rotation. Packing keeps the other decals fixed, reserves space for the optional test square and adds sheets as needed. Oversized decals stay at their original size and must be adjusted or excluded before export. **Undo** reverses packing or a group move in one step.
 
 **Export print PDF** saves all sheets. **Export HD PNG** saves the current sheet with a transparent background at 600 dpi, up to 100 megapixels. You can also save the current sheet as SVG. Print at **Actual size / 100%**, with **Fit to page disabled**. Check the 10 mm test square on plain paper before using decal film.

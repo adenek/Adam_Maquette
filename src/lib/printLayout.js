@@ -1,6 +1,78 @@
 import { packItems } from './geometry.js';
+import { bounds, intersects } from './composition.js';
 
 const EPSILON = 1e-8;
+
+// Keep the selection together. Prefer a nearby spot before packing into free space.
+export function placePaste(copies, visible, pageIndex, pageCount, { width, height, margin, gap, testSquare }) {
+  const box = bounds(copies);
+  const paper = { width, height: height - (testSquare ? 16 : 0) };
+  const candidates = [
+    box, { ...box, x: box.x + box.width + gap }, { ...box, y: box.y + box.height + gap },
+    { ...box, x: box.x - box.width - gap }, { ...box, y: box.y - box.height - gap },
+  ];
+  let spot = candidates.find(p => p.x >= margin && p.y >= margin
+    && p.x + p.width <= width - margin && p.y + p.height <= paper.height - margin
+    && !visible.some(other => intersects(p, other, gap)));
+  if (!spot) {
+    const fixedPlacements = visible.map(p => ({ ...p, page: 0 }));
+    const packed = packItems([box], paper, { margin, gap, fixedPlacements });
+    if (packed.unplaced.length) throw new RangeError('The copied selection does not fit on this paper.');
+    spot = packed.placements.at(-1);
+    if (spot.page) pageIndex = pageCount;
+  }
+  if (pageIndex >= 100) throw new RangeError('Use at most 100 sheets.');
+  return copies.map(p => ({ ...p, page: pageIndex, x: spot.x + (p.x - box.x), y: spot.y + (p.y - box.y) }));
+}
+
+export function appendPrintCopies(items, pasted) {
+  const counts = new Map(items.map(item => [item.id, item.included === false ? 0 : item.quantity ?? 1]));
+  const changes = pasted.map(p => {
+    if (!counts.has(p.id)) throw new Error('The copied decal is no longer available.');
+    const quantity = counts.get(p.id) + 1;
+    if (quantity > 100) throw new RangeError('Use at most 100 copies of a decal.');
+    counts.set(p.id, quantity);
+    return { ...p, instanceId: `${p.id}-${quantity}` };
+  });
+  if ([...counts.values()].reduce((sum, n) => sum + n, 0) > 5000) {
+    throw new RangeError('Use at most 5,000 total included decal copies.');
+  }
+  const updated = items.map(item => {
+    const quantity = counts.get(item.id);
+    if (!quantity || (item.included !== false && quantity === item.quantity)) return item;
+    return { ...item, included: true, quantity, copyPositions: item.included === false ? undefined : item.copyPositions };
+  });
+  return { items: applyPrintPositions(updated, changes), selection: changes.map(p => p.instanceId) };
+}
+
+export function removePrintCopies(items, layout, selected) {
+  const removed = new Set(selected.map(p => p.instanceId));
+  const remaining = new Map();
+  for (const p of [...layout.placements, ...layout.unplaced]) {
+    if (!removed.has(p.instanceId)) remaining.set(p.instanceId, p);
+  }
+  // Close the gap only if the selection emptied the current sheet.
+  const sheet = selected[0].page;
+  const closeSheet = ![...remaining.values()].some(p => p.page === sheet);
+  const changes = [];
+  const updated = items.map(item => {
+    if (item.included === false) return item;
+    let quantity = 0;
+    for (let i = 1; i <= (item.quantity ?? 1); i++) {
+      const instanceId = `${item.id}-${i}`;
+      if (removed.has(instanceId)) continue;
+      quantity++;
+      const p = remaining.get(instanceId);
+      if (!p) continue;
+      const page = closeSheet && p.page > sheet ? p.page - 1 : p.page;
+      if (quantity !== i || page !== p.page) changes.push({ ...p, page, instanceId: `${item.id}-${quantity}` });
+    }
+    if (quantity === (item.quantity ?? 1)) return item;
+    if (!quantity) return { ...item, included: false };
+    return { ...item, quantity, copyPositions: item.copyPositions?.slice(0, quantity) };
+  });
+  return applyPrintPositions(updated, changes);
+}
 
 function finite(value, label, minimum, positive = false) {
   if (typeof value !== 'number' || !Number.isFinite(value) || value < minimum || (positive && value === minimum)) {

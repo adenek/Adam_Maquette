@@ -4,6 +4,7 @@ import { arrange, compactSheets, defaults, duplicate, groups, layoutProblem, rot
 import { composePdf } from '../lib/pdfArtwork.js';
 import { importPdfs, openComposition, saveComposition } from '../lib/pdfSources.js';
 import { selectIds } from '../lib/selection.js';
+import { placePaste } from '../lib/printLayout.js';
 import { download } from '../lib/export.js';
 import PrintPreview from './PrintPreview.jsx';
 import './pdfComposer.css';
@@ -146,6 +147,18 @@ export default function PdfComposer({ open, onClose }) {
     const issue = layoutProblem(next, settings);
     if (issue) return setMessage(issue);
     commit({ copies: next }, selection);
+  }
+  function pasteCopies(copied) {
+    try {
+      if (copied.some(p => !decals.has(p.regionId))) throw new Error('The copied decal is no longer available.');
+      const extra = duplicate(copied.map(({ instanceId, name, ...copy }) => copy));
+      const pasted = placePaste(extra, visible, index, sheets, settings);
+      const next = [...copies, ...pasted];
+      const issue = layoutProblem(next, settings);
+      if (issue) return setMessage(issue);
+      commit({ copies: next }, pasted.map(p => p.id));
+      setSheet(pasted[0].page);
+    } catch (error) { setMessage(error.message); }
   }
   function pack(next, only, selection = selected, options = settings) {
     try {
@@ -311,6 +324,7 @@ export default function PdfComposer({ open, onClose }) {
           pageCount={printing ? sheets : pages.length} changeSheet={i => printing ? setSheet(i) : changePage(pages[i])}
           paper="clear" margin={settings.margin} reserve={printing ? reserve : 0} placements={placements}
           showGuides selection={selected} onSelect={setSelected} onMove={move} busy={!!busy}
+          onPaste={printing ? pasteCopies : undefined} onDelete={printing ? remove : undefined}
           expandSelection={expand} renderArtwork={p => printing ? crop(p) : null}
           onDraw={draw && !printing ? addBox : null}
           warning="Choose decals in Sources to begin."

@@ -4,7 +4,7 @@ import { calibrate } from './lib/geometry.js';
 import PrintPreview from './components/PrintPreview.jsx';
 import { boxSelection, selectIds } from './lib/selection.js';
 import { updateCropDrag } from './lib/crop.js';
-import { layoutAtSourcePositions, applyPrintPositions, packOverflow } from './lib/printLayout.js';
+import { layoutAtSourcePositions, applyPrintPositions, packOverflow, placePaste, appendPrintCopies, removePrintCopies } from './lib/printLayout.js';
 import { loadImage, readFile, cropImage, detectRegions } from './lib/image.js';
 import { download, sheetSvg } from './lib/export.js';
 import { validateProject } from './lib/project.js';
@@ -376,6 +376,7 @@ export default function App() {
   }
   function restoreItems(snapshot) {
     setNotice(null);
+    setPrintSelection([]);
     setRebuildRevision(value => value + 1);
     setItems(snapshot);
     const restored = snapshot.find(item => item.id === selectedId) || snapshot[0];
@@ -519,6 +520,28 @@ export default function App() {
   function placeCopies(changes) {
     rememberEdit();
     setItems(previous => applyPrintPositions(previous, changes));
+  }
+  function pasteCopies(copied) {
+    try {
+      if (layout.error) throw new Error(layout.error);
+      const byId = new Map(physicalItems.map(item => [item.id, item]));
+      const copies = copied.map(p => {
+        const item = byId.get(p.id);
+        if (!item?.svg) throw new Error('The copied decal is no longer available.');
+        return { ...p, width: p.rotation ? item.height : item.width, height: p.rotation ? item.width : item.height };
+      });
+      const pasted = placePaste(copies, placements, pageIndex, layout.pageCount, { ...page, ...packing, testSquare });
+      const next = appendPrintCopies(items, pasted);
+      rememberEdit();
+      setItems(next.items);
+      setPageIndex(pasted[0].page);
+      setPrintSelection(next.selection);
+    } catch (error) { notify(error.message, 'error'); }
+  }
+  function deleteCopies(copies) {
+    rememberEdit();
+    setItems(removePrintCopies(items, layout, copies));
+    setPrintSelection([]);
   }
   function packOutside() {
     try {
@@ -692,7 +715,7 @@ export default function App() {
               updateItem(printSelected.id, { quantity, copyPositions: printSelected.copyPositions?.slice(0, quantity) });
               if (quantity < printSelected.quantity) setPrintSelection([printSelected.id + '-1']);
             }}/>
-            <p className="copy-position-note">Copies start on separate sheets. Drag each copy to place it independently.</p>
+            <p className="copy-position-note">Increasing Copies adds sheets. Use Ctrl+C and Ctrl+V in the preview to paste on this sheet.</p>
           </section>}
         </>}
         </div>
@@ -769,7 +792,7 @@ export default function App() {
           changeSheet={index => { setPageIndex(index); setPrintSelection([]); }}
           margin={packing.margin} reserve={reserve} items={printItems} placements={placements}
           showGuides={showGuides} warning={exportWarning} selection={printSelection}
-          onSelect={setPrintSelection} onMove={placeCopies} busy={!!busy}/>
+          onSelect={setPrintSelection} onMove={placeCopies} onPaste={pasteCopies} onDelete={deleteCopies} busy={!!busy}/>
       <aside id="print-tools" className="print-panel">
         <h2 className="dock-title"><Download/>Paper &amp; export</h2>
         <div className="print-settings"><div className="paper-row"><label>Paper size<select aria-label="Paper size" value={pagePreset} onChange={event => changePagePreset(event.target.value)}><option value="a4">A4 · 210 × 297 mm</option><option value="a5">A5 · 148 × 210 mm</option><option value="letter">Letter · 216 × 279 mm</option><option value="custom">Custom size</option></select></label><button className="icon-button paper-rotate" title="Rotate page" aria-label="Rotate page" onClick={() => { setPage({ width: page.height, height: page.width }); setPagePreset('custom'); }}><RotateCw size={17}/></button></div>{pagePreset === 'custom' && <div className="two-fields"><NumberField label="Page width" min={30} value={page.width} onChange={value => { if (Number(value) >= 30 && Number(value) <= 2000) setPage(previous => ({ ...previous, width: Number(value) })); }}/><NumberField label="Page height" min={30} value={page.height} onChange={value => { if (Number(value) >= 30 && Number(value) <= 2000) setPage(previous => ({ ...previous, height: Number(value) })); }}/></div>}<NumberField label="Page margin" value={packing.margin} min={0} max={100} onChange={value => setPacking(previous => ({ ...previous, margin: Math.max(0, Math.min(100, Number(value) || 0)) }))}/>

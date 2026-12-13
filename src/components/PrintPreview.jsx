@@ -12,11 +12,12 @@ function viewAt(zoom, x, y) {
 }
 
 export default function PrintPreview({ page, pageIndex, pageCount, changeSheet, paper, margin, reserve,
-  items, placements, showGuides, warning, selection, onSelect, onMove, busy,
+  items, placements, showGuides, warning, selection, onSelect, onMove, onPaste, onDelete, busy,
   source, onDraw, renderArtwork, expandSelection = ids => ids, hint }) {
   const stage = useRef(null);
   const frame = useRef(null);
   const gesture = useRef(null);
+  const clipboard = useRef([]);
   const [preview, setPreview] = useState(null);
   const [view, setView] = useState(fit);
   const [width, setWidth] = useState(1);
@@ -101,11 +102,40 @@ export default function PrintPreview({ page, pageIndex, pageCount, changeSheet, 
   const highlighted = new Set(preview?.ids ?? selection);
   const zoomBy = factor => setView(viewAt(Math.max(10, Math.min(1600, view.zoom * factor)), view.x, view.y));
 
-  return <section className="print-preview-area" aria-label="Print preview" onKeyDown={event => {
-    if (event.key === 'Escape') { cancel(); onSelect([]); }
-  }}>
+  function shortcuts(event) {
+    if (event.key === 'Escape') { cancel(); onSelect([]); return; }
+    if (busy || gesture.current || source || event.altKey || event.shiftKey) return;
+    const key = event.key.toLowerCase();
+    const modified = event.ctrlKey || event.metaKey;
+    if (modified && key === 'v' && onPaste && clipboard.current.length) {
+      event.preventDefault();
+      if (!event.repeat) onPaste(clipboard.current);
+      return;
+    }
+    const copy = modified && key === 'c';
+    const remove = !modified && key === 'delete';
+    if (!(copy && onPaste) && !(remove && onDelete)) return;
+    const selected = placements.filter(p => highlighted.has(p.instanceId));
+    if (!selected.length) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.repeat) return;
+    if (copy) clipboard.current = selected;
+    else {
+      stage.current.focus({ preventScroll: true });
+      onDelete(selected);
+    }
+  }
+  function navigate(index) {
+    stage.current.focus({ preventScroll: true });
+    changeSheet(index);
+  }
+
+  return <section className="print-preview-area" aria-label="Print preview" onKeyDown={shortcuts}>
     <div className="canvas-toolbar">
-      <span className="print-hint">{hint || (highlighted.size > 1 ? `${highlighted.size} selected · Drag to move` : 'Drag to move or box-select · Shift adds · Ctrl toggles')}</span>
+      <span className="print-hint">{onPaste && highlighted.size
+        ? `${highlighted.size} selected · Ctrl+C copy · Ctrl+V paste · Delete`
+        : hint || 'Drag to move or box-select · Shift adds · Ctrl toggles'}</span>
       <div className="zoom-controls">
         <button aria-label="Zoom out of print preview" disabled={view.zoom <= 10} onClick={() => zoomBy(0.8)}><ZoomOut size={15}/></button>
         <span>{Math.round(view.zoom)}%</span>
@@ -155,9 +185,9 @@ export default function PrintPreview({ page, pageIndex, pageCount, changeSheet, 
     <div className="sheet-bottom">
       <span>{+page.width.toFixed(2)} × {+page.height.toFixed(2)} mm</span>
       <div>
-        <button aria-label="Previous sheet" disabled={pageIndex === 0} onClick={() => changeSheet(pageIndex - 1)}><ArrowLeft size={14}/></button>
+        <button aria-label="Previous sheet" disabled={pageIndex === 0} onClick={() => navigate(pageIndex - 1)}><ArrowLeft size={14}/></button>
         <span>{source ? 'Page' : 'Sheet'} {pageIndex + 1} / {Math.max(1, pageCount)}</span>
-        <button aria-label="Next sheet" disabled={pageIndex + 1 >= pageCount} onClick={() => changeSheet(pageIndex + 1)}><ArrowRight size={14}/></button>
+        <button aria-label="Next sheet" disabled={pageIndex + 1 >= pageCount} onClick={() => navigate(pageIndex + 1)}><ArrowRight size={14}/></button>
       </div>
     </div>
   </section>;

@@ -1,11 +1,64 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { applyPrintPositions, layoutAtSourcePositions, packOverflow } from '../src/lib/printLayout.js';
+import { applyPrintPositions, layoutAtSourcePositions, packOverflow, placePaste, appendPrintCopies, removePrintCopies } from '../src/lib/printLayout.js';
 
 const page = { width: 210, height: 297 };
 const options = { margin: 5, mmPerPixel: 0.1, reserveBottom: 16 };
 const decal = (id, x, y, extra = {}) => ({
   id, box: { x, y, width: 100, height: 40 }, width: 10, height: 4, quantity: 1, included: true, ...extra,
+});
+
+const settings = { ...page, margin: 5, gap: 2, testSquare: true };
+
+test('pasting a selection preserves spacing and rotation, selects fresh copies and leaves originals in place', () => {
+  const items = [decal('a-b', 0, 0, { printPosition: { x: 5, y: 5, rotation: 90 } }), decal('b', 60, 0)];
+  const { placements } = layoutAtSourcePositions(items, page, options);
+  const pasted = placePaste(placements, placements, 0, 1, settings);
+  assert.deepEqual(pasted.map(p => [p.x, p.y, p.rotation]), [[23, 5, 90], [29, 5, 0]]);
+  const next = appendPrintCopies(items, pasted);
+  assert.deepEqual(next.selection, ['a-b-2', 'b-2']);
+  const after = layoutAtSourcePositions(next.items, page, options);
+  assert.equal(after.pageCount, 1);
+  assert.deepEqual(after.placements.filter(p => !next.selection.includes(p.instanceId)), placements);
+  const again = placePaste(placements, after.placements, 0, 1, settings);
+  assert.deepEqual(again.map(p => [p.x, p.y]), [[5, 17], [11, 17]]);
+  assert.equal(items[0].quantity, 1);
+});
+
+test('paste targets the active sheet and opens a new sheet when the test square leaves no room', () => {
+  const copies = [{ x: 5, y: 5, width: 200, height: 135, page: 0 }];
+  assert.equal(placePaste(copies, [], 2, 4, settings)[0].page, 2);
+  assert.equal(placePaste(copies, copies, 0, 4, settings)[0].page, 4);
+  assert.equal(placePaste(copies, copies, 0, 4, { ...settings, testSquare: false })[0].page, 0);
+  assert.throws(() => placePaste(copies, copies, 0, 100, settings), /100 sheets/);
+  assert.throws(() => appendPrintCopies([decal('a', 0, 0, { quantity: 99 })], [{ id: 'a' }, { id: 'a' }]), /100 copies/);
+});
+
+test('deleting individual copies preserves surviving positions, and paste can restore an excluded decal', () => {
+  const items = [decal('a', 0, 0, { quantity: 3, svg: '<svg/>', copyPositions: [
+    null, { x: 60, y: 70, page: 0, rotation: 90 }, { x: 80, y: 10, page: 0 },
+  ] }), decal('b', 2200, 0)];
+  const layout = layoutAtSourcePositions(items, page, options);
+  const [first, middle, last] = layout.placements;
+  const one = removePrintCopies(items, layout, [first, last]);
+  assert.equal(one[1], items[1]);
+  const after = layoutAtSourcePositions(one, page, options);
+  assert.deepEqual(after.placements, [{ ...middle, instanceId: 'a-1' }]);
+  const none = removePrintCopies(one, after, after.placements);
+  assert.equal(none[0].included, false);
+  assert.equal(none[0].svg, items[0].svg);
+  const restored = appendPrintCopies(none, [middle]);
+  assert.deepEqual(layoutAtSourcePositions(restored.items, page, options), after);
+});
+
+test('deleting the only copy on a sheet closes the empty sheet without moving other artwork', () => {
+  const items = [decal('a', 0, 0, { quantity: 3 }), decal('b', 100, 200, { printPosition: { x: 30, y: 60, page: 2 } })];
+  const layout = layoutAtSourcePositions(items, page, options);
+  const next = removePrintCopies(items, layout, [layout.placements[1]]);
+  const after = layoutAtSourcePositions(next, page, options);
+  assert.deepEqual(after.placements.map(p => [p.instanceId, p.page, p.x, p.y]), [
+    ['a-1', 0, 5, 5], ['a-2', 1, 5, 5], ['b-1', 1, 30, 60],
+  ]);
 });
 
 test('print positions follow calibrated source coordinates without changing size or rotation', () => {
