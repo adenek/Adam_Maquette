@@ -1,0 +1,16 @@
+/* Linked raster/vector inspection: wheel zoom and pan stay inside these panes. */
+.floating-workspace .detail-preview .comparison-zoom{position:relative;display:grid;grid-template-columns:1fr 1fr;height:190px;overflow:hidden}
+.comparison-zoom .comparison-cell{position:relative;display:block;padding:0;min-width:0;overflow:hidden}
+.comparison-zoom .comparison-label{position:absolute;left:11px;top:10px;z-index:2;pointer-events:none;background:#fffffff0;border-radius:3px;padding:2px 3px}
+.comparison-zoom .comparison-viewport{position:absolute;inset:30px 9px 28px;overflow:hidden;touch-action:none;user-select:none;cursor:grab}
+.comparison-zoom.is-dragging .comparison-viewport{cursor:grabbing}
+.comparison-zoom .comparison-art{position:absolute;left:50%;top:50%;display:block;max-width:none;max-height:none;object-fit:fill;transform-origin:center;pointer-events:none;user-select:none;filter:none;will-change:transform}
+.comparison-zoom .comparison-art.inspect-pixels{image-rendering:pixelated}
+.comparison-zoom .comparison-art.vector-art{image-rendering:auto}
+.comparison-zoom .comparison-empty{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;padding:12px;line-height:1.6;pointer-events:none;color:#a6b397;font-size:10px}
+.comparison-gesture-hint{position:absolute;bottom:9px;left:12px;font-size:8px;color:#99aa89;line-height:12px;pointer-events:none;background:#ffffffec;border-radius:3px;padding:0 3px}
+.comparison-zoom-controls{position:absolute;right:9px;bottom:5px;display:flex;align-items:center;gap:6px;z-index:3;min-height:20px;padding:1px 3px 1px 7px;background:#fffffff2;border:1px solid #dfe7d4;border-radius:4px;color:#7a9565}
+.comparison-zoom-controls output{font-size:9px;min-width:34px;text-align:right;font-variant-numeric:tabular-nums}
+.comparison-zoom-controls button{display:flex;align-items:center;justify-content:center;gap:4px;border:0;border-left:1px solid #e3e9db;background:none;color:#668950;font-size:9px;padding:3px 5px 3px 7px;line-height:1}
+.comparison-zoom-controls button:hover:not(:disabled){background:#f1f6e9}
+@media(max-height:760px){.floating-workspace .detail-preview .comparison-zoom{height:160px}.comparison-zoom .comparison-viewport{top:27px}}

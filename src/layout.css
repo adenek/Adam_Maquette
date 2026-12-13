@@ -1,0 +1,43 @@
+/* Keep the working controls and live preview together on desktop displays. */
+@media(min-width:0px){
+  .app-header{height:70px}
+  .workspace-heading{padding-top:22px;padding-bottom:22px}
+  .workspace{height:calc(100vh - 230px);min-height:740px;max-height:1060px}
+  .settings-panel,.editor-panel,.print-panel{min-height:0;max-height:none}
+  .source-scroll{min-height:160px}
+  .print-preview-area{min-height:200px;padding-top:10px;padding-bottom:8px;overflow:hidden;position:relative}
+  .print-sheet{max-height:none;max-width:none;flex-shrink:0}
+  .sheet-dimension,.sheet-bottom{position:relative;z-index:1}
+  .sheet-empty{top:26%}
+  .print-panel{position:relative}
+}
+.history-buttons{display:flex;gap:1px;padding-right:9px;margin-right:1px;border-right:1px solid var(--line)}
+.header-center{font-size:10px}
+.number-field>span,.paper-row>label,.field-label{font-size:10px}
+.section-copy,.toggle-row,.check-row{font-size:11px}
+.button-pair>.button,.trace-actions .button{font-size:10px}
+.button-pair>.button{gap:4px}
+.decal-row-info strong{font-size:11px}
+.decal-row-info span{font-size:9px}
+.format-tag{font-size:7px}
+.comparison-label{font-size:7px}
+.mini-label{font-size:8px}
+.paper-note p{font-size:9px}
+.preview-toggles{font-size:8px}
+.live-label{font-size:7px}
+.trace-actions>label{font-size:9px}
+.sheet-bottom{font-size:8px}
+@media(max-height:850px){
+  .workspace{min-height:720px;height:calc(100vh - 217px)}
+  .panel-heading{height:60px;padding-top:13px;padding-bottom:13px}
+  .print-settings{padding-top:12px;padding-bottom:10px}
+  .comparison{height:91px}
+  .detail-heading{padding-top:11px;padding-bottom:10px}
+  .trace-actions{padding-top:10px;padding-bottom:12px}
+  .packing-stats{padding-top:11px;padding-bottom:11px;margin-bottom:9px}
+  .paper-note{padding:7px}
+  .preview-toggles{padding-top:9px;padding-bottom:9px}
+  .workspace-heading{padding-top:20px;padding-bottom:19px}
+  .app-footer{padding-top:14px;padding-bottom:15px}
+}
+@media(max-width:1190px){.header-center{display:none}.history-buttons{padding-right:4px}.button-pair>.button{font-size:9px}.paper-note p{font-size:8px}}

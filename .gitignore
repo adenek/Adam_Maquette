@@ -1,0 +1,22 @@
+node_modules/
+dist/
+logs/
+*.log
+test-results/
+.cache/
+output/
+
+# Local projects, AI settings and credentials
+*.decal.json
+vision.json
+vision.json.*
+.env
+.env.*
+*.env
+.npmrc
+*.pem
+*.key
+*.pfx
+*.p12
+credentials*.json
+secrets*.json

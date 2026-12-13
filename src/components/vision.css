@@ -1,0 +1,27 @@
+.vision-settings{width:min(440px,94vw);max-height:92vh;overflow:auto;border:1px solid #dfe7dc;border-radius:14px;padding:24px;color:#294630;background:#fff;box-shadow:0 20px 70px #112c2150}
+.vision-settings::backdrop{background:#152c2470}
+.vision-close{position:absolute;top:17px;right:17px}
+.vision-heading{display:flex;align-items:center;gap:8px;color:#305d40}
+.vision-heading h2{margin:0;font-size:19px}
+.vision-heading .text-button{margin-left:auto;font-size:11px}
+.vision-model{display:flex;gap:46px;padding:14px 16px;margin:20px 0;background:#f2f6ee;border-radius:8px;color:#596e53;font-size:11px}
+.vision-model strong{display:block;color:#2d4833;margin-top:4px;font-size:14px}
+.vision-model label{flex:1}
+.vision-model select{display:block;width:100%;margin-top:4px;padding:5px 8px;border:1px solid #cbd9c4;border-radius:6px;color:#2d4833;font-family:inherit;font-weight:600;font-size:14px;background:white}
+.vision-field{font-size:12px;font-weight:600;display:grid;gap:6px;min-width:0}
+.vision-field input,.vision-field textarea{font-family:inherit;font-weight:400;font-size:13px;line-height:1.45;width:100%;border:1px solid #cbd9c4;border-radius:6px;padding:9px;color:#183623;resize:vertical;background:#fff}
+.vision-actions label{display:flex;align-items:center;gap:4px;margin-left:auto}
+.vision-actions input{accent-color:#305d40}
+.vision-panel p,.vision-settings p{font-size:12px;line-height:1.5;color:#51664e;margin:10px 0}
+.vision-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:12px;font-size:12px}
+.vision-settings .vision-actions{justify-content:space-between;margin-top:20px}
+.app-update{border-top:1px solid #dfe7dc;margin-top:20px;padding-top:16px;font-size:13px}
+.app-update p{margin:6px 0 12px}
+.vision-panel{border-top:1px solid #e8eddf;padding:14px;margin-top:12px;font-size:13px}
+.vision-panel .button,.vision-settings .button{font-size:12px;min-height:34px;padding:8px 13px}
+.vision-review{display:grid;grid-template-columns:1.25fr 1fr;gap:12px;margin:12px 0}
+.vision-panel .vision-disclosure{font-size:10px;margin-bottom:0}
+.vision-panel .vision-note{color:#855718}
+.vision-panel [role=alert],.vision-settings [role=alert],.vision-settings .vision-remove{color:#a03928}
+.vision-settings .vision-remove{font-size:12px}
+@media (max-width:1100px){.floating-workspace .app-header .brand small{display:none}}

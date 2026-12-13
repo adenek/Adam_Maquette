@@ -1,0 +1,51 @@
+/* Precise tracing and print inclusion controls for the desktop workspace. */
+.floating-workspace .source-scroll,.floating-workspace .image-frame{overflow-anchor:none}
+.floating-workspace .decal-bulk-actions{display:flex;gap:6px;padding:10px 12px;border-bottom:1px solid var(--line)}
+.floating-workspace .decal-bulk-actions .button{font-size:9px;min-height:29px;padding:6px}
+.auto-clean-button{margin-top:9px}
+.floating-workspace .detail-preview:not(.is-collapsed){width:660px}
+.floating-workspace .detail-preview .comparison{height:170px}
+.floating-workspace .detail-preview .comparison-label{font-size:8px;letter-spacing:.7px}
+.floating-workspace .detail-preview .comparison-empty{font-size:10px}
+.floating-workspace .detail-selection-actions{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:11px 14px 0;color:#849772;font-size:10px}
+.floating-workspace .detail-selection-actions .button{font-size:10px;min-height:31px;padding:7px 10px}
+.floating-workspace .detail-selection-actions>span{font-size:9px;line-height:1.5;text-align:right;color:#91a27f}
+.floating-workspace .detail-preview.is-collapsed .detail-selection-actions{display:none}
+.floating-workspace .detail-preview .precision-trace-actions{display:flex;flex-direction:column;align-items:stretch;gap:0;padding:13px 14px 15px}
+.trace-primary-controls,.trace-secondary-controls{display:flex;align-items:flex-end;gap:13px;width:100%}
+.trace-clean-controls{display:flex;align-items:flex-end;gap:13px;width:100%;margin-bottom:12px}
+.trace-clean-controls .trace-field{display:flex;flex-direction:column;gap:7px;min-width:0;color:#849775;font-size:10px}
+.trace-profile-field{flex:1 1 190px}.trace-ink-field{flex:1 1 200px}
+.trace-primary-controls .trace-field,.trace-secondary-controls .trace-field{display:flex;flex-direction:column;gap:7px;min-width:0;white-space:nowrap;color:#849775;font-size:10px}
+.trace-field>span{display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%}
+.trace-field output{color:#607e4c;font-size:9px;font-variant-numeric:tabular-nums;min-width:19px;text-align:right}
+.floating-workspace .precision-trace-actions .trace-field select{height:31px;width:100%;border:1px solid #dce5d2;border-radius:5px;background:#fff;color:#5d7a4c;padding:5px 8px;font-size:11px;outline-offset:2px}
+.trace-mode-field{flex:1 1 190px}
+.trace-color-field{flex:0 0 75px}
+.trace-detail-field{flex:1 1 175px}
+.trace-field input[type=range]{width:100%;margin:12px 0 11px;height:4px;accent-color:#426f35}
+.trace-control-inactive{opacity:.42}
+.trace-mode-hint{margin:8px 0 13px;color:#99a98b;font-size:9px;line-height:1.5}
+.trace-alpha-field{flex:1 1 135px}
+.trace-noise-field{flex:0 1 149px}
+.trace-buttons{display:flex;align-items:center;gap:13px;flex:0 0 auto;min-height:32px}
+.floating-workspace .precision-trace-actions .trace-buttons .button{margin:0;min-height:32px;padding:8px 11px;font-size:10px}
+.precision-trace-actions .trace-buttons .text-button{font-size:10px;min-height:30px;white-space:nowrap}
+.precision-trace-actions :disabled{cursor:not-allowed}
+.floating-workspace .decal-row{padding:5px 11px 5px 7px;gap:7px;cursor:default;min-height:51px}
+.floating-workspace .decal-select{display:flex;align-items:center;gap:8px;flex:1;min-width:0;border:0;background:transparent;padding:5px 2px;text-align:left;border-radius:4px;color:inherit}
+.floating-workspace .decal-select:hover{background:#edf4e5}
+.floating-workspace .decal-select .decal-row-info{flex:1;min-width:0}
+.floating-workspace .decal-select .decal-row-info strong{font-size:11px}
+.floating-workspace .decal-select .decal-row-info span{font-size:8px}
+.floating-workspace .decal-row .print-inclusion{flex:0 0 auto;accent-color:#426f35;cursor:pointer}
+.floating-workspace .decal-row input.print-inclusion{width:15px;height:15px;margin:0 2px}
+.floating-workspace .decal-row label.print-inclusion{display:flex;align-items:center;justify-content:center;min-width:23px;min-height:31px}
+.floating-workspace .decal-row.excluded,.floating-workspace .decal-row.is-excluded{opacity:.75;background:#f8f9f5}
+.floating-workspace .decal-row.excluded.selected,.floating-workspace .decal-row.is-excluded.selected{opacity:1;background:#f0f3eb;border-left-color:#8c9d7d}
+.floating-workspace .excluded-region rect{stroke:#929c88;stroke-width:1;stroke-dasharray:4 3;fill:#9ca68f08}
+.floating-workspace .source-overlay.is-selecting{cursor:pointer}
+.floating-workspace .source-overlay .selected-region rect{stroke:#205a42;stroke-width:2;stroke-dasharray:none;fill:#73aa6520}
+.floating-workspace .source-overlay .selected-region.excluded-region rect{stroke:#788567;fill:#9ca68f14}
+.floating-workspace .source-overlay .extracted-region:hover rect,.floating-workspace .source-overlay .excluded-region:hover rect{stroke-width:2;fill:#6c9d651c}
+@media(max-height:760px){.floating-workspace .detail-preview .comparison{height:138px}.floating-workspace .detail-preview .precision-trace-actions{padding-top:10px;padding-bottom:11px}.trace-mode-hint{margin-bottom:10px}}

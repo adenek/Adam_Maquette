@@ -1,0 +1,661 @@
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { ArrowDownToLine, ArrowLeft, ArrowRight, Check, ChevronDown, Crop, Download, FileImage, FolderOpen, HelpCircle, Layers, LoaderCircle, LockKeyhole, Maximize, Plus, Ruler, ScanLine, Settings2, Square, Trash2, Upload, X, ZoomIn, ZoomOut, Save, RotateCw, Undo2, Redo2, Hand, MousePointer2 } from 'lucide-react';
+import { calibrate } from './lib/geometry.js';
+import { layoutAtSourcePositions } from './lib/printLayout.js';
+import { loadImage, readFile, cropImage, detectRegions } from './lib/image.js';
+import { download, sheetSvg } from './lib/export.js';
+import { validateProject } from './lib/project.js';
+import { VisionSettings, VisionRebuild, visionApi } from './components/Vision.jsx';
+import CropDialog from './components/CropDialog.jsx';
+import { wheelZoom, zoomAnchor, anchorScrollAdjustment } from './lib/viewport.js';
+import FloatingPanelHeader from './components/FloatingPanelHeader.jsx';
+import DecalComparison from './components/DecalComparison.jsx';
+import { useFloatingPanels } from './lib/useFloatingPanels.js';
+
+const STEPS = ['Crop & real size', 'Decal creation', 'Print preparation'];
+const DEFAULT_PACK = { margin: 5, gap: 2, allowRotation: true };
+const A4 = { width: 210, height: 297 };
+const uid = () => globalThis.crypto.randomUUID();
+const format = (value, digits = 2) => Number.isFinite(value) ? Number(value.toFixed(digits)).toString() : '—';
+const svgUrl = svg => `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+
+function Button({ children, icon: Icon, className = '', ...props }) {
+  return <button className={`button ${className}`} {...props}>{Icon && <Icon size={16} strokeWidth={1.8} />}{children}</button>;
+}
+function NumberField({ label, value, onChange, unit = 'mm', min = 0.1, max = 2000, step = 0.1, disabled = false, ...props }) {
+  const [draft, setDraft] = useState(String(value));
+  const focused = useRef(false);
+  useEffect(() => { if (!focused.current) setDraft(String(value)); }, [value]);
+  return <label className={`number-field ${disabled ? 'is-disabled' : ''}`}><span>{label}</span><div><input type="number" value={draft} min={min} max={max} step={step} disabled={disabled} onFocus={() => { focused.current = true; }} onChange={event => {
+    const text = event.target.value; setDraft(text);
+    if (text !== '' && Number.isFinite(Number(text)) && Number(text) >= min && Number(text) <= max) onChange(text);
+  }} onBlur={() => { focused.current = false; setDraft(String(value)); }} onKeyDown={event => { if (event.key === 'Enter') event.target.blur(); }} {...props}/><em>{unit}</em></div></label>;
+}
+export default function App() {
+  const [source, setSource] = useState(null);
+  const [image, setImage] = useState(null);
+  const [groupingDistance, setGroupingDistance] = useState(8);
+  const [tool, setTool] = useState('reference');
+  const [zoom, setZoom] = useState(100);
+  const [drag, setDrag] = useState(null);
+  const [reference, setReference] = useState(null);
+  const [knownSize, setKnownSize] = useState('20');
+  const [axis, setAxis] = useState('width');
+  const [calibration, setCalibration] = useState(null);
+  const [items, setItems] = useState([]);
+  const [undoStack, setUndoStack] = useState([]);
+  const [redoStack, setRedoStack] = useState([]);
+  const [selectedId, setSelectedId] = useState(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [vision, setVision] = useState(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    visionApi('settings', undefined, controller.signal).then(setVision).catch(error => {
+      if (!controller.signal.aborted) setVision({ error: error.message });
+    });
+    return () => controller.abort();
+  }, []);
+  const [rebuildPreview, setRebuildPreview] = useState(null);
+  const [rebuildRevision, setRebuildRevision] = useState(0);
+  const [page, setPage] = useState(A4);
+  const [pagePreset, setPagePreset] = useState('a4');
+  const [packing, setPacking] = useState(DEFAULT_PACK);
+  const [paper, setPaper] = useState('clear');
+  const [showGuides, setShowGuides] = useState(true);
+  const [testSquare, setTestSquare] = useState(true);
+  const [pageIndex, setPageIndex] = useState(0);
+  const [printWidth, setPrintWidth] = useState(180);
+  const [busy, setBusy] = useState('');
+  const [notice, setNotice] = useState(null);
+  const [help, setHelp] = useState(false);
+  const [step, setStep] = useState(1);
+  const measuring = step === 1;
+  const creating = step === 2;
+  const printing = step === 3;
+  const [toolsOpen, setToolsOpen] = useState(true);
+  const [printOpen, setPrintOpen] = useState(true);
+  const [printSelection, setPrintSelection] = useState(null);
+  const [detailOpen, setDetailOpen] = useState(false);
+  const [pendingCrop, setPendingCrop] = useState(null);
+  const [cropUndo, setCropUndo] = useState(null);
+  const [sourceFitWidth, setSourceFitWidth] = useState(700);
+  const fileInput = useRef(null);
+  const projectInput = useRef(null);
+  const printArea = useRef(null);
+  const sourceArea = useRef(null);
+  const workspaceArea = useRef(null);
+  const preparationPanel = useRef(null);
+  const printPanel = useRef(null);
+  const detailPanel = useRef(null);
+  const panelRefs = useMemo(() => ({ preparation: preparationPanel, print: printPanel, detail: detailPanel }), []);
+  const { panelStyle, dragBindings } = useFloatingPanels(workspaceArea, panelRefs);
+  const imageFrame = useRef(null);
+  const zoomRef = useRef(zoom);
+  zoomRef.current = zoom;
+  const pendingZoomAnchor = useRef(null);
+  const panStart = useRef(null);
+  const sourceVersion = useRef(0);
+  const dragStart = useRef(null);
+  const itemsRef = useRef(items);
+  itemsRef.current = items;
+
+  const notify = (text, type = 'success') => setNotice({ text, type, id: uid() });
+  useEffect(() => {
+    if (!notice) return;
+    const timer = setTimeout(() => setNotice(null), notice.type === 'error' ? 10000 : 6000);
+    return () => clearTimeout(timer);
+  }, [notice]);
+
+  async function importSource(url, name, project = null) {
+    sourceVersion.current++;
+    const version = sourceVersion.current;
+    setBusy('Opening image…');
+    try {
+      const nextImage = await loadImage(url);
+      if (nextImage.width * nextImage.height > 24_000_000) throw new Error('Please use an image under 24 megapixels.');
+      if (project) {
+        const boxes = [...project.items.map(item => item.box), ...(project.calibration ? [project.calibration.box] : [])];
+        if (boxes.some(box => box.x + box.width > nextImage.width || box.y + box.height > nextImage.height)) throw new Error('This project contains a region outside its source image.');
+      }
+      if (version !== sourceVersion.current) return false;
+      // Older project files may have saved processed thumbnails. Always recover
+      // the original selection from the source and keep any applied vectors.
+      const regions = (project?.items || []).map(({ cleanKey, ...item }) => ({
+        ...item, image: cropImage(nextImage, item.box).dataUrl,
+      }));
+      setImage(nextImage);
+      setSource({ url, name, width: nextImage.width, height: nextImage.height });
+      setGroupingDistance(project?.clean.groupingDistance ?? 8);
+      setCalibration(project?.calibration || null);
+      setReference(project?.calibration?.box || null);
+      setKnownSize(String(project?.calibration?.knownMm || 20));
+      setAxis(project?.calibration?.axis || 'width');
+      setItems(regions);
+      setUndoStack([]); setRedoStack([]);
+      setSelectedId(project?.items?.[0]?.id || null);
+      setRebuildPreview(null);
+      setStep(project?.calibration ? 2 : 1);
+      setTool(!project?.calibration ? 'reference' : regions.length ? 'select' : 'extract');
+      setToolsOpen(true); setPrintOpen(true); setPrintSelection(null);
+      setZoom(100);
+      pendingZoomAnchor.current = null;
+      setPageIndex(0);
+      setDetailOpen(false);
+      if (project) {
+        setPage(project.page || A4); setPagePreset('custom');
+        setPacking(project.packing || DEFAULT_PACK); setPaper(project.paper || 'clear');
+        setTestSquare(project.testSquare ?? true);
+      }
+      return true;
+    } catch (error) { notify(error.message, 'error'); return false; }
+    finally { if (version === sourceVersion.current) setBusy(''); }
+  }
+
+  useEffect(() => { importSource('/demo-sheet.jpg', 'd48012_z1.jpg'); }, []);
+
+  let mmPerPixel = null;
+  if (calibration) {
+    try { mmPerPixel = calibrate(calibration.box, calibration.knownMm, calibration.axis); } catch { /* Invalid saved calibration stays uncalibrated. */ }
+  }
+  const physicalItems = useMemo(() => items.map(item => ({
+    ...item, width: item.box.width * (mmPerPixel || 1) * (item.scale || 1), height: item.box.height * (mmPerPixel || 1) * (item.scale || 1)
+  })), [items, mmPerPixel]);
+  const selected = physicalItems.find(item => item.id === selectedId);
+  useEffect(() => {
+    setRebuildPreview(null);
+  }, [selectedId, source?.url]);
+  const comparisonItem = selected && rebuildPreview?.id === selectedId ? { ...selected, svg: rebuildPreview.svg } : selected;
+  const printSelected = physicalItems.find(item => item.id === printSelection) ?? selected;
+  const pendingRebuild = !!rebuildPreview && rebuildPreview.id === selectedId && selected?.included !== false;
+  const printItems = useMemo(() => items.filter(item => item.svg), [items]);
+  const printableItems = useMemo(() => physicalItems.filter(item => item.included !== false && item.svg), [physicalItems]);
+  const waitingCount = items.filter(item => item.included !== false && !item.svg).length;
+  const reserve = testSquare ? 16 : 0;
+  const layout = useMemo(() => {
+    if (!mmPerPixel || !items.length) return { placements: [], pageCount: 0, unplaced: [], utilization: 0 };
+    try {
+      if (printableItems.reduce((sum, item) => sum + item.quantity, 0) > 5000) throw new Error('Use at most 5,000 total decal copies per project.');
+      return layoutAtSourcePositions(printableItems, { width: Number(page.width), height: Number(page.height) }, { margin: packing.margin, mmPerPixel, reserveBottom: reserve });
+    } catch (error) { return { placements: [], pageCount: 0, unplaced: [], utilization: 0, error: error.message }; }
+  }, [printableItems, mmPerPixel, page, packing, reserve]);
+  useEffect(() => setPageIndex(index => Math.min(index, Math.max(0, layout.pageCount - 1))), [layout.pageCount]);
+  const placements = layout.placements.filter(item => item.page === pageIndex);
+  const canExport = !pendingRebuild && !waitingCount && layout.placements.length > 0
+    && !busy && !layout.unplaced.length && !layout.error;
+  const measured = reference && Number(knownSize) > 0 && Number.isFinite(Number(knownSize));
+  const sizeChanged = reference && (reference !== calibration?.box || Number(knownSize) !== calibration?.knownMm || axis !== calibration?.axis);
+  const currentSvg = useMemo(() => sheetSvg(page, placements, printItems, { testSquare, margin: packing.margin }), [page, placements, printItems, testSquare, packing.margin]);
+
+  useEffect(() => {
+    const element = printArea.current;
+    if (!element) return;
+    const resize = () => {
+      const style = getComputedStyle(element);
+      const availableWidth = element.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+      const availableHeight = element.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom) - 38;
+      setPrintWidth(Math.max(30, Math.min(availableWidth, availableHeight * page.width / page.height)));
+    };
+    const observer = new ResizeObserver(resize); observer.observe(element); resize();
+    return () => observer.disconnect();
+  }, [page.width, page.height, printing]);
+
+  useEffect(() => {
+    const element = sourceArea.current;
+    if (!element || !source) return;
+    const resize = () => {
+      const style = getComputedStyle(element);
+      const width = element.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+      const height = element.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
+      setSourceFitWidth(Math.max(100, Math.min(width, height * source.width / source.height)));
+    };
+    const observer = new ResizeObserver(resize); observer.observe(element); resize();
+    return () => observer.disconnect();
+  }, [source?.width, source?.height]);
+
+  function changeCanvasZoom(value, point = null) {
+    const area = sourceArea.current; const frame = imageFrame.current;
+    if (!area || !frame) return;
+    const next = Math.max(10, Math.min(1600, value));
+    if (next === zoomRef.current) return;
+    const bounds = area.getBoundingClientRect();
+    pendingZoomAnchor.current = zoomAnchor(frame.getBoundingClientRect(), point || { x: bounds.left + area.clientWidth / 2, y: bounds.top + area.clientHeight / 2 });
+    zoomRef.current = next; setZoom(next);
+  }
+  useLayoutEffect(() => {
+    if (!pendingZoomAnchor.current || !imageFrame.current || !sourceArea.current) return;
+    const adjustment = anchorScrollAdjustment(imageFrame.current.getBoundingClientRect(), pendingZoomAnchor.current);
+    sourceArea.current.scrollLeft += adjustment.x;
+    sourceArea.current.scrollTop += adjustment.y;
+    pendingZoomAnchor.current = null;
+  }, [zoom, sourceFitWidth]);
+  useEffect(() => {
+    const area = sourceArea.current;
+    const onWheel = event => {
+      if (!imageFrame.current) return;
+      event.preventDefault();
+      changeCanvasZoom(wheelZoom(zoomRef.current, event.deltaY, event.deltaMode), { x: event.clientX, y: event.clientY });
+    };
+    area.addEventListener('wheel', onWheel, { passive: false });
+    return () => area.removeEventListener('wheel', onWheel);
+  }, []);
+
+  function selectDecal(id) {
+    setSelectedId(id); setDetailOpen(true);
+  }
+  function hitDecal(point) {
+    return items.filter(item => point.x >= item.box.x && point.x <= item.box.x + item.box.width && point.y >= item.box.y && point.y <= item.box.y + item.box.height)
+      .sort((a, b) => a.box.width * a.box.height - b.box.width * b.box.height)[0];
+  }
+
+  function eventPoint(event) {
+    const bounds = event.currentTarget.getBoundingClientRect();
+    return { x: Math.max(0, Math.min(source.width, (event.clientX - bounds.left) / bounds.width * source.width)), y: Math.max(0, Math.min(source.height, (event.clientY - bounds.top) / bounds.height * source.height)) };
+  }
+  function rectFrom(start, point) {
+    const x = Math.round(Math.min(start.x, point.x)); const y = Math.round(Math.min(start.y, point.y));
+    return { x, y, width: Math.round(Math.max(start.x, point.x)) - x, height: Math.round(Math.max(start.y, point.y)) - y };
+  }
+  function pointerDown(event) {
+    if (!image || busy || (event.button !== 0 && event.button !== 1)) return;
+    if (tool === 'pan' || event.button === 1) {
+      event.preventDefault();
+      panStart.current = { x: event.clientX, y: event.clientY, left: sourceArea.current.scrollLeft, top: sourceArea.current.scrollTop };
+      event.currentTarget.setPointerCapture(event.pointerId); return;
+    }
+    const point = eventPoint(event);
+    if (tool === 'select') {
+      const hit = hitDecal(point); if (hit) selectDecal(hit.id); return;
+    }
+    dragStart.current = point;
+    event.currentTarget.setPointerCapture(event.pointerId);
+    setDrag({ x: point.x, y: point.y, width: 0, height: 0 });
+  }
+  function pointerMove(event) {
+    if (panStart.current) {
+      sourceArea.current.scrollLeft = panStart.current.left - (event.clientX - panStart.current.x);
+      sourceArea.current.scrollTop = panStart.current.top - (event.clientY - panStart.current.y); return;
+    }
+    if (!dragStart.current) return;
+    setDrag(rectFrom(dragStart.current, eventPoint(event)));
+  }
+  function pointerUp(event) {
+    if (panStart.current) { panStart.current = null; return; }
+    if (!dragStart.current) return;
+    const box = rectFrom(dragStart.current, eventPoint(event));
+    dragStart.current = null; setDrag(null);
+    if (box.width < 3 || box.height < 3) { const hit = creating && hitDecal(eventPoint(event)); if (hit) selectDecal(hit.id); return; }
+    if (tool === 'reference') { setReference(box); setToolsOpen(true); }
+    else addRegions([box]);
+  }
+  function addRegions(boxes, included = true) {
+    if (boxes.length) rememberEdit();
+    const added = boxes.map((box, index) => ({ id: uid(), name: `Decal ${String(itemsRef.current.length + index + 1).padStart(2, '0')}`, box, image: cropImage(image, box).dataUrl, quantity: 1, scale: 1, svg: null, included }));
+    setItems(previous => [...previous, ...added]);
+    if (added.length) { setToolsOpen(true); selectDecal(added[0].id); }
+    return added.length;
+  }
+  function goToStep(next) {
+    if (busy) return;
+    if (measuring && next !== 1 && sizeChanged) {
+      if (!measured) {
+        setToolsOpen(true);
+        notify('Enter a measurement greater than zero.', 'error');
+        return;
+      }
+      setCalibration({ box: reference, knownMm: Number(knownSize), axis });
+    }
+    dragStart.current = null; panStart.current = null; setDrag(null);
+    setNotice(null);
+    setToolsOpen(true);
+    setStep(next);
+    if (next === 1) setTool('reference');
+    if (next === 2) setTool(items.length ? 'select' : 'extract');
+    if (next === 3) {
+      setPrintOpen(true);
+      setPrintSelection(selectedId);
+    }
+  }
+  async function autoDetect() {
+    if (!image || busy) return;
+    setBusy('Finding decal regions…');
+    await new Promise(resolve => setTimeout(resolve, 30));
+    try {
+      const boxes = detectRegions(image, { groupingDistance }).filter(box => !itemsRef.current.some(item => Math.abs(item.box.x - box.x) < 3 && Math.abs(item.box.y - box.y) < 3 && Math.abs(item.box.width - box.width) < 3 && Math.abs(item.box.height - box.height) < 3));
+      const count = addRegions(boxes.slice(0, 200), false);
+      if (count) setTool('select');
+      notify(count ? `${count} regions detected. Click a marking to preview it, then choose Add to print.` : 'No new regions found. Try changing the grouping distance or draw a decal manually.', count ? 'success' : 'info');
+    } catch (error) { notify(error.message, 'error'); }
+    finally { setBusy(''); }
+  }
+  function rememberEdit() {
+    setUndoStack(previous => [...previous.slice(-19), itemsRef.current]);
+    setRedoStack([]);
+  }
+  function restoreItems(snapshot) {
+    setRebuildPreview(null); setRebuildRevision(value => value + 1);
+    setItems(snapshot);
+    const restored = snapshot.find(item => item.id === selectedId) || snapshot[0];
+    setSelectedId(restored?.id || null);
+  }
+  function undoEdit() {
+    if (!undoStack.length || busy) return;
+    setRedoStack(previous => [...previous, itemsRef.current]);
+    restoreItems(undoStack[undoStack.length - 1]);
+    setUndoStack(previous => previous.slice(0, -1));
+  }
+  function redoEdit() {
+    if (!redoStack.length || busy) return;
+    setUndoStack(previous => [...previous, itemsRef.current]);
+    restoreItems(redoStack[redoStack.length - 1]);
+    setRedoStack(previous => previous.slice(0, -1));
+  }
+  function updateItem(id, change) { setItems(previous => previous.map(item => item.id === id ? { ...item, ...change } : item)); }
+  function applyReconstruction({ kind, settings, svg }) {
+    if (!selected || busy || !svg) return;
+    rememberEdit();
+    updateItem(selected.id, { svg, reconstruction: { kind, settings } });
+    setRebuildPreview(null);
+    notify('Rebuild applied. Size, position and print inclusion are preserved.');
+  }
+  function setPrintInclusion(id, included) {
+    rememberEdit(); updateItem(id, { included });
+  }
+  function setAllIncluded(included) {
+    if (!items.length) return;
+    rememberEdit(); setItems(previous => previous.map(item => ({ ...item, included })));
+  }
+  function deleteItem(id) {
+    rememberEdit();
+    setItems(previous => previous.filter(item => item.id !== id));
+    if (selectedId === id) setSelectedId(items.find(item => item.id !== id)?.id || null);
+  }
+  function mergeSelectedWithPrevious() {
+    const index = items.findIndex(item => item.id === selectedId);
+    if (index < 1) return;
+    rememberEdit();
+    const a = items[index - 1]; const b = items[index];
+    const box = { x: Math.min(a.box.x, b.box.x), y: Math.min(a.box.y, b.box.y) };
+    box.width = Math.max(a.box.x + a.box.width, b.box.x + b.box.width) - box.x;
+    box.height = Math.max(a.box.y + a.box.height, b.box.y + b.box.height) - box.y;
+    setItems(previous => previous.filter(item => item.id !== b.id).map(item => item.id === a.id ? { ...item, box, included: a.included !== false || b.included !== false, svg: null, reconstruction: null, image: cropImage(image, box).dataUrl } : item));
+    setSelectedId(a.id); notify('The two regions are now one decal.');
+  }
+  async function importFile(file) {
+    if (!file) return;
+    if (!/^image\/(png|jpeg|webp|bmp)$/.test(file.type)) { notify('Choose a PNG, JPG, WebP or BMP image.', 'error'); return; }
+    if (file.size > 25 * 1024 * 1024) { notify('Choose an image smaller than 25 MB.', 'error'); return; }
+    setBusy('Opening image…');
+    try {
+      const url = await readFile(file); const uploadedImage = await loadImage(url);
+      if (uploadedImage.width * uploadedImage.height > 24_000_000) throw new Error('Please use an image under 24 megapixels.');
+      setPendingCrop({ id: uid(), url, image: uploadedImage, name: file.name, uploaded: true });
+    } catch (error) { notify(error.message, 'error'); }
+    finally { setBusy(''); }
+  }
+  function openCrop() {
+    if (image && !busy) setPendingCrop({ id: uid(), url: source.url, image, name: source.name, uploaded: false });
+  }
+  function projectSnapshot() {
+    // Keep the version 1 grouping setting readable by older versions of the app.
+    return { version: 1, source, clean: { removeBackground: false, groupingDistance }, calibration, items, page, packing, paper, testSquare };
+  }
+  async function applyPictureCrop(box) {
+    if (!pendingCrop || busy) return;
+    const pending = pendingCrop;
+    const previous = { url: pending.url, name: pending.name, project: pending.uploaded ? null : projectSnapshot() };
+    try {
+      const cropped = cropImage(pending.image, box);
+      setPendingCrop(null);
+      if (!await importSource(cropped.dataUrl, pending.name)) return;
+      setCropUndo(previous);
+      notify(`Picture cropped to ${cropped.width} × ${cropped.height} px. Draw a reference area to set its real size.`);
+    } catch (error) { notify(error.message, 'error'); }
+  }
+  async function keepFullPicture() {
+    const pending = pendingCrop; setPendingCrop(null);
+    if (pending?.uploaded && await importSource(pending.url, pending.name)) setCropUndo(null);
+  }
+  async function restorePicture() {
+    if (!cropUndo || busy) return;
+    const previous = cropUndo;
+    if (!await importSource(previous.url, previous.name, previous.project)) return;
+    setCropUndo(null); notify('Restored the picture and its previous measurements and decals.');
+  }
+  async function saveProject() {
+    try {
+      const url = source.url.startsWith('data:') ? source.url : await new Promise((resolve, reject) => {
+        const canvas = document.createElement('canvas'); canvas.width = image.width; canvas.height = image.height;
+        try { canvas.getContext('2d').drawImage(image, 0, 0); resolve(canvas.toDataURL('image/png')); } catch (error) { reject(error); }
+      });
+      download(JSON.stringify({ ...projectSnapshot(), source: { ...source, url } }), 'my-decals.decal.json', 'application/json');
+      notify('Project saved, including your image, measurements and vectors.');
+    } catch (error) { notify(error.message, 'error'); }
+  }
+  async function openProject(file) {
+    if (!file) return;
+    try {
+      if (file.size > 80 * 1024 * 1024) throw new Error('Choose a project smaller than 80 MB.');
+      const project = validateProject(JSON.parse(await file.text()));
+      if (!await importSource(project.source.url, project.source.name, project)) return;
+      setCropUndo(null);
+      notify('Project opened.');
+    } catch (error) { notify(error.message, 'error'); }
+  }
+  async function exportPdf() {
+    if (!canExport) return;
+    setBusy('Creating print PDF…');
+    try {
+      const svgs = Array.from({ length: layout.pageCount }, (_, index) => sheetSvg(page, layout.placements.filter(placement => placement.page === index), printItems, { testSquare, margin: packing.margin }));
+      const response = await fetch('/api/export/pdf', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ page, svg: svgs[0], pages: svgs }) });
+      if (!response.ok) throw new Error((await response.json()).error || 'PDF export failed.');
+      download(await response.blob(), 'decal-sheet.pdf'); notify('PDF ready. Print at Actual size / 100%.');
+    } catch (error) { notify(error.message, 'error'); }
+    finally { setBusy(''); }
+  }
+  function changePagePreset(preset) {
+    setPagePreset(preset);
+    if (preset === 'a4') setPage({ width: 210, height: 297 });
+    if (preset === 'letter') setPage({ width: 215.9, height: 279.4 });
+    if (preset === 'a5') setPage({ width: 148, height: 210 });
+  }
+
+
+  const activeItem = printing ? printSelected : selected;
+  const fullImage = source && { x: 0, y: 0, width: source.width, height: source.height };
+  const draftScale = measured ? Number(knownSize) / reference[axis] : null;
+  const exportWarning = !mmPerPixel ? 'Set the real size in step 1 before printing.'
+    : pendingRebuild ? 'Apply or discard the preview in step 2.'
+    : waitingCount ? `${waitingCount} awaiting rebuild. Rebuild in step 2 or uncheck them here.`
+    : !printableItems.length ? 'Include a rebuilt decal to export a sheet.'
+    : layout.error || (layout.unplaced.length ? 'Some copies fall outside the page. Adjust Print X/Y or paper size.' : '');
+
+  return <div className="app-shell floating-workspace" onDragOver={event => event.preventDefault()} onDrop={event => { event.preventDefault(); if (!busy) importFile(event.dataTransfer.files[0]); }}>
+    <header className="app-header">
+      <div className="brand"><span className="brand-icon"><Layers size={23} strokeWidth={1.6}/></span><span>decal<span className="brand-light">studio</span></span></div>
+      <nav className="step-nav" aria-label="Workflow">
+        {STEPS.map((title, index) => {
+          const number = index + 1;
+          const done = number === 1 ? !!mmPerPixel : number === 2 && !!printableItems.length && !waitingCount && !pendingRebuild;
+          return <button key={title} aria-current={step === number ? 'step' : undefined}
+            className={done ? 'complete' : ''} disabled={!!busy} onClick={() => goToStep(number)}>
+            <span>{done && step !== number ? <Check size={15}/> : number}</span>{title}
+          </button>;
+        })}
+      </nav>
+      <nav className="header-actions" aria-label="Project">
+        <Button icon={FolderOpen} className="quiet" disabled={!!busy} onClick={() => projectInput.current.click()} aria-label="Open project" title="Open project">Open</Button>
+        <Button icon={Save} className="outline" disabled={!source || !!busy} onClick={saveProject} aria-label="Save project" title="Save project">Save</Button>
+        <button className="icon-button" title="Settings" aria-label="Settings" onClick={() => setSettingsOpen(true)}><Settings2 size={19}/></button>
+        <button className="icon-button" title="How to use Decal Studio" aria-label="Help" onClick={() => setHelp(true)}><HelpCircle size={19}/></button>
+      </nav>
+    </header>
+
+    <main ref={workspaceArea} className={`workspace ${printing ? 'printing' : ''} ${toolsOpen ? 'with-tools' : ''} ${printing && printOpen ? 'with-paper' : ''}`}>
+      <aside ref={preparationPanel} style={panelStyle('preparation')} id="preparation-tools" className={`settings-panel ${toolsOpen ? '' : 'is-collapsed'}`}>
+        <FloatingPanelHeader title={measuring ? 'Image setup' : creating ? 'Create decals' : 'Decals on sheet'}
+          collapsed={!toolsOpen} onToggle={() => setToolsOpen(value => !value)} dragBindings={dragBindings('preparation')} ariaLabel="tools panel"/>
+        <div className="settings-scroll" key={step}>
+        {measuring ? <>
+          <section className="setting-section">
+            <h2>Source image</h2>
+            <button className="upload-card" onClick={() => fileInput.current.click()} disabled={!!busy}>
+              <Upload size={19}/><strong>Upload image</strong><small>or drop a JPG, PNG, WebP or BMP</small>
+            </button>
+            {source && <div className="file-info"><FileImage size={17}/><div><strong>{source.name}</strong><span>{source.width} × {source.height} px</span></div><span className="tiny-tag">{source.url === '/demo-sheet.jpg' ? 'DEMO' : 'LOCAL'}</span></div>}
+            <Button icon={Crop} className="outline full source-crop-button" disabled={!image || !!busy} onClick={openCrop}>Crop picture</Button>
+            {cropUndo && <button className="text-button restore-picture" disabled={!!busy} onClick={restorePicture}><Undo2 size={12}/>Restore uncropped picture</button>}
+          </section>
+          <section className="setting-section reference-section">
+            <h2>Set real size</h2>
+            <p className="section-copy">Drag a rectangle around a feature you can measure, or use the whole image.</p>
+            <Button icon={Ruler} className={`full ${tool === 'reference' ? 'tool-active' : 'outline'}`} onClick={() => setTool('reference')} disabled={!!busy}>Draw reference area</Button>
+            <button className="text-button full-image" disabled={!source || !!busy} onClick={() => { setReference(fullImage); setTool('reference'); }}>Use whole image as reference</button>
+            {reference && <div className="reference-dimensions"><Square size={13}/>{reference.width} × {reference.height} px selected</div>}
+            <div className="field-label">Known measurement</div>
+            <div className="measure-input"><select value={axis} aria-label="Reference dimension" onChange={event => setAxis(event.target.value)}><option value="width">Width</option><option value="height">Height</option></select><input aria-label="Known measurement" type="number" min="0.01" max="10000" step="0.1" value={knownSize} onChange={event => setKnownSize(event.target.value)}/><span>mm</span></div>
+            {draftScale && <div className="calibration-result"><Ruler size={15}/>Image size · {format(source.width * draftScale)} × {format(source.height * draftScale)} mm</div>}
+          </section>
+        </> : <>
+          {creating && <section className="setting-section">
+            <h2>Select markings</h2>
+            <p className="section-copy">Draw around a complete decal, including letters and dashes, or detect markings automatically.</p>
+            <div className="button-pair"><Button icon={Crop} className={tool === 'extract' ? 'tool-active' : 'outline'} onClick={() => setTool('extract')} disabled={!!busy}>Draw decal</Button><Button icon={ScanLine} className="outline" disabled={!!busy || !image} onClick={autoDetect}>Auto-detect</Button></div>
+            <details className="advanced"><summary>Detection settings <ChevronDown size={13}/></summary><label className="range-label"><span>Group nearby details <b>{groupingDistance} px</b></span><input aria-label="Grouping distance" type="range" min="0" max="30" value={groupingDistance} onChange={event => setGroupingDistance(Number(event.target.value))}/></label></details>
+          </section>}
+          <section className="setting-section decals-heading">
+            <div><h2>{creating ? 'Your decals' : 'Include in print'}</h2><p>{items.length} regions · {printItems.length} rebuilt · {printableItems.length} printable</p></div>
+        <div className="history-buttons"><button className="icon-button" aria-label="Undo decal edit" title="Undo decal extraction, removal or joining" disabled={!undoStack.length || !!busy} onClick={undoEdit}><Undo2 size={17}/></button><button className="icon-button" aria-label="Redo decal edit" title="Redo decal edit" disabled={!redoStack.length || !!busy} onClick={redoEdit}><Redo2 size={17}/></button></div>
+          </section>
+          {!items.length ? <div className="empty-list"><Layers size={26}/><strong>No decals yet</strong>
+            <p>{creating ? 'Select a marking to preview and rebuild it here.' : 'Create a decal in step 2 to add it to the sheet.'}</p>
+          </div> : <>
+          <div className="decal-bulk-actions"><Button className="outline" disabled={!items.length || !!busy} onClick={() => setAllIncluded(true)}>Add all to print</Button><Button className="quiet" disabled={!items.length || !!busy} onClick={() => setAllIncluded(false)}>Remove all from print</Button></div>
+          <div className="decal-list">{physicalItems.map(item =>
+            <div key={item.id} className={`decal-row ${activeItem?.id === item.id ? 'selected' : ''} ${item.included === false ? 'excluded' : ''}`}>
+              <button className="decal-select" aria-label={`Preview ${item.name}`} onClick={() => printing ? setPrintSelection(item.id) : selectDecal(item.id)}>
+                <div className="decal-thumb checker"><img src={item.svg ? svgUrl(item.svg) : item.image} alt=""/></div>
+                <div className="decal-row-info"><strong>{item.name}</strong><span>{mmPerPixel ? `${format(item.width)} × ${format(item.height)} mm` : `${item.box.width} × ${item.box.height} px`}</span></div>
+                <span className={`format-tag ${item.svg ? 'vector' : ''}`}>{item.svg ? 'Rebuilt' : 'To rebuild'}</span>
+                {printing && <b className="quantity-tag">×{item.quantity}</b>}
+              </button>
+              <input className="print-inclusion" type="checkbox" aria-label={`Include ${item.name} in print`} title="Include in print sheet" checked={item.included !== false} disabled={!!busy} onChange={event => setPrintInclusion(item.id, event.target.checked)}/>
+            </div>)}
+          </div>
+          </>}
+          {creating && selected && <section className="setting-section selected-settings">
+            <div className="field-label">Decal name</div>
+            <input className="name-input" aria-label="Decal name" value={selected.name} onChange={event => updateItem(selected.id, { name: event.target.value })}/>
+            <Button icon={Layers} className="primary full" onClick={() => setDetailOpen(true)}>View detail &amp; rebuild</Button>
+            <div className="button-pair"><Button icon={Layers} className="outline" disabled={items.findIndex(item => item.id === selectedId) < 1 || !!busy} onClick={mergeSelectedWithPrevious} title="Join this region with the previous decal in the list">Join previous</Button><Button icon={Trash2} className="danger-light" disabled={!!busy} onClick={() => deleteItem(selected.id)}>Delete decal</Button></div>
+          </section>}
+          {printing && printSelected && <section className="setting-section selected-settings">
+            <h2>{printSelected.name}</h2>
+            {mmPerPixel && <>
+              <div className="two-fields"><NumberField label="Width" value={format(printSelected.width)} disabled={!mmPerPixel || !!busy} onChange={value => { if (Number(value) > 0 && Number(value) <= 2000) updateItem(printSelected.id, { scale: Number(value) / (printSelected.box.width * mmPerPixel) }); }}/><NumberField label="Height" value={format(printSelected.height)} disabled={!mmPerPixel || !!busy} onChange={value => { if (Number(value) > 0 && Number(value) <= 2000) updateItem(printSelected.id, { scale: Number(value) / (printSelected.box.height * mmPerPixel) }); }}/></div>
+              <div className="locked-note"><LockKeyhole size={11}/>Proportions locked · follows your reference</div>
+              <div className="two-fields"><NumberField label="Print X" value={format(printSelected.printPosition?.x ?? (packing.margin + printSelected.box.x * (mmPerPixel || 1)))} min={0} disabled={!mmPerPixel || !!busy} onChange={value => updateItem(printSelected.id, { printPosition: { x: Number(value), y: printSelected.printPosition?.y ?? (packing.margin + printSelected.box.y * mmPerPixel) } })}/><NumberField label="Print Y" value={format(printSelected.printPosition?.y ?? (packing.margin + printSelected.box.y * (mmPerPixel || 1)))} min={0} disabled={!mmPerPixel || !!busy} onChange={value => updateItem(printSelected.id, { printPosition: { x: printSelected.printPosition?.x ?? (packing.margin + printSelected.box.x * mmPerPixel), y: Number(value) } })}/></div>
+              <button className="text-button source-position-reset" disabled={!printSelected.printPosition || !!busy} onClick={() => updateItem(printSelected.id, { printPosition: undefined })}>Reset to source position</button>
+            </>}
+            <NumberField label="Copies" value={printSelected.quantity} min={1} max={100} step={1} unit="qty" disabled={!!busy} onChange={value => updateItem(printSelected.id, { quantity: Math.min(100, Math.max(1, Math.floor(Number(value) || 1))) })}/><p className="copy-position-note">Additional copies print at the same position on separate sheets.</p>
+          </section>}
+        </>}
+        </div>
+        <div className="step-actions">
+          {measuring ? <Button className="primary full" disabled={!measured || !!busy} onClick={() => goToStep(2)}>
+            {sizeChanged ? 'Apply measurement & continue' : 'Next · Decal creation'} <ArrowRight size={16}/>
+          </Button> : <>
+            {creating && !mmPerPixel && <p>Set the real size in step 1 before printing.</p>}
+            {creating && <Button className="primary full" disabled={!items.length || !!busy} onClick={() => goToStep(3)}>Next · Print preparation <ArrowRight size={16}/></Button>}
+            <Button icon={ArrowLeft} className="quiet full" disabled={!!busy} onClick={() => goToStep(step - 1)}>{STEPS[step - 2]}</Button>
+          </>}
+        </div>
+      </aside>
+
+      <section className={printing ? 'editor-panel hidden' : 'editor-panel'} aria-label="Source image">
+        <div className="canvas-toolbar">
+          <div className="tool-group">
+            {creating && <button className={tool === 'select' ? 'active' : ''} title="Select a decal" aria-label="Select decal tool" onClick={() => setTool('select')}><MousePointer2 size={17}/></button>}
+            <button className={tool === 'pan' ? 'active' : ''} title="Pan the picture" aria-label="Pan tool" onClick={() => setTool('pan')}><Hand size={17}/></button>
+            {measuring ? <button className={tool === 'reference' ? 'active' : ''} title="Draw a measured reference" aria-label="Reference tool" onClick={() => setTool('reference')}><Ruler size={17}/></button>
+              : <button className={tool === 'extract' ? 'active' : ''} title="Draw a whole decal" aria-label="Extract tool" onClick={() => setTool('extract')}><Crop size={17}/></button>}
+          </div>
+          <span className="toolbar-hint">{tool === 'select' ? 'Click a decal to preview' : tool === 'reference' ? 'Draw a reference area' : tool === 'pan' ? 'Drag to move the picture' : 'Draw a complete decal'}</span>
+          <div className="zoom-controls"><button aria-label="Zoom out" disabled={zoom <= 10} onClick={() => changeCanvasZoom(zoomRef.current / 1.25)}><ZoomOut size={15}/></button><span>{format(zoom, 0)}%</span><button aria-label="Zoom in" disabled={zoom >= 1600} onClick={() => changeCanvasZoom(zoomRef.current * 1.25)}><ZoomIn size={15}/></button><button aria-label="Fit image" title="Fit image" onClick={() => { pendingZoomAnchor.current = null; setZoom(100); requestAnimationFrame(() => { if (sourceArea.current) { sourceArea.current.scrollLeft = 0; sourceArea.current.scrollTop = 0; } }); }}><Maximize size={14}/></button></div>
+        </div>
+        <div ref={sourceArea} className="source-scroll">
+          {source && <div ref={imageFrame} className={`image-frame ${tool === 'pan' ? 'panning' : ''}`} style={{ width: sourceFitWidth * zoom / 100, aspectRatio: `${source.width}/${source.height}` }}>
+            <img className="source-image" src={source.url} alt="Decal sheet source" draggable="false"/>
+            <svg className={`source-overlay ${tool === 'select' ? 'is-selecting' : ''}`} viewBox={`0 0 ${source.width} ${source.height}`} onPointerDown={pointerDown} onPointerMove={pointerMove} onPointerUp={pointerUp} onPointerCancel={() => { dragStart.current = null; panStart.current = null; setDrag(null); }}>
+              {creating && items.map(item => <g key={item.id} data-decal-id={item.id} role="button" tabIndex={0} aria-label={`Preview ${item.name} on picture`} onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); selectDecal(item.id); } }} className={`${item.id === selectedId ? 'selected-region' : 'extracted-region'} ${item.included === false ? 'excluded-region' : ''}`}><title>{item.name} · {item.included === false ? 'not in print' : 'in print'}</title><rect {...item.box}/>{item.id === selectedId && <text pointerEvents="none" x={item.box.x + 3} y={Math.max(14, item.box.y - 5)}>{item.name}</text>}</g>)}
+              {measuring && reference && <g className="reference-region"><rect {...reference}/><rect className="label-bg" x={reference.x} y={Math.max(0, reference.y - 24)} width={145} height={23}/><text x={reference.x + 7} y={Math.max(16, reference.y - 8)}>REFERENCE · {reference[axis]} px</text></g>}
+              {drag && <rect className={`drag-region ${tool === 'reference' ? 'reference-drag' : ''}`} {...drag}/>}
+            </svg>
+          </div>}
+        </div>
+      </section>
+
+      {/* Keep the current review and any pending vector preview across steps. */}
+      <div ref={detailPanel} style={panelStyle('detail')} className={`detail-preview ${creating && selected ? '' : 'hidden'} ${detailOpen ? '' : 'is-collapsed'}`}>
+          <FloatingPanelHeader title="Detail & rebuild" subtitle={selected?.name} collapsed={!detailOpen} onToggle={() => setDetailOpen(value => !value)} dragBindings={dragBindings('detail')} ariaLabel="detail panel"/>
+          <DecalComparison item={comparisonItem}/>
+          <div className="detail-selection-actions">{selected ? <><Button icon={selected.included === false ? Plus : X} className={selected.included === false ? 'primary' : 'outline'} disabled={!!busy} onClick={() => setPrintInclusion(selected.id, selected.included === false)}>{selected.included === false ? 'Add to print' : 'Remove from print'}</Button><span>{selected.included === false ? 'Detected only · not printed' : !selected.svg ? 'Selected for print · rebuild required' : `${selected.quantity} ${selected.quantity === 1 ? 'copy' : 'copies'} included in the sheet`}</span></> : <span>Click a detected decal on the picture to preview it.</span>}</div>
+          <VisionRebuild key={`${sourceVersion.current}-${selectedId}-${rebuildRevision}`}
+            item={selected} original={selected?.image} settings={vision} disabled={!!busy}
+            onSettings={() => setSettingsOpen(true)}
+            onPreview={svg => setRebuildPreview(svg ? { id: selectedId, svg } : null)}
+            onApply={applyReconstruction}/>
+        </div>
+
+      {printing && <>
+        <div ref={printArea} className="print-preview-area"><div className="sheet-dimension">{format(page.width)} mm</div><div className={`print-sheet ${paper === 'clear' ? 'clear-paper' : ''}`} style={{ width: printWidth, height: printWidth * page.height / page.width, aspectRatio: `${page.width}/${page.height}` }}>
+          <svg className="print-svg" viewBox={`0 0 ${page.width} ${page.height}`} aria-label="Print sheet with fixed decal positions">
+            <defs><pattern id="preview-checker" width="5" height="5" patternUnits="userSpaceOnUse"><rect width="5" height="5" fill="#fff"/><path d="M0 0h2.5v2.5H0zm2.5 2.5H5V5H2.5z" fill="#f1f3f1"/></pattern></defs>
+            <rect width={page.width} height={page.height} fill={paper === 'clear' ? 'url(#preview-checker)' : '#fff'}/>
+            {showGuides && <rect x={packing.margin} y={packing.margin} width={Math.max(0, page.width - packing.margin * 2)} height={Math.max(0, page.height - packing.margin * 2 - reserve)} fill="none" stroke="#aebcb1" strokeWidth="0.3" strokeDasharray="1.5 1.5"/>}
+            {placements.map(placement => {
+              const item = printItems.find(candidate => candidate.id === placement.id);
+              if (!item) return null;
+              const width = placement.rotation ? placement.height : placement.width;
+              const height = placement.rotation ? placement.width : placement.height;
+              return <g key={placement.instanceId} role="button" aria-label={`Select ${item.name}`} onClick={() => { setPrintSelection(item.id); setToolsOpen(true); }} style={{ cursor: 'pointer' }}><g transform={placement.rotation ? `translate(${placement.x + placement.width} ${placement.y}) rotate(90)` : `translate(${placement.x} ${placement.y})`}><image href={item.svg ? svgUrl(item.svg) : item.image} width={width} height={height} preserveAspectRatio="none"/></g>{showGuides && <rect x={placement.x} y={placement.y} width={placement.width} height={placement.height} fill="transparent" stroke={item.id === printSelected?.id ? '#1c6b56' : '#c5cfc7'} strokeWidth={item.id === printSelected?.id ? 0.5 : 0.15}/>}</g>;
+            })}
+            {testSquare && <g><rect x={packing.margin} y={page.height - packing.margin - 10} width={10} height={10} fill="none" stroke="#333" strokeWidth="0.15"/><text x={packing.margin + 12} y={page.height - packing.margin - 4} fontFamily="Arial" fontSize="2.3" fill="#333">10 × 10 mm · print at 100%</text></g>}
+          </svg>
+          {!placements.length && <div className="sheet-empty">
+            <span><Layers size={24} strokeWidth={1.5}/></span><strong>Print preview</strong>
+            <p>{exportWarning}</p>
+          </div>}
+        </div><div className="sheet-bottom"><span>{format(page.height)} mm high</span><div><button aria-label="Previous sheet" disabled={pageIndex === 0} onClick={() => setPageIndex(index => index - 1)}><ArrowLeft size={12}/></button><span>Sheet {pageIndex + 1} / {Math.max(1, layout.pageCount)}</span><button aria-label="Next sheet" disabled={pageIndex + 1 >= layout.pageCount} onClick={() => setPageIndex(index => index + 1)}><ArrowRight size={12}/></button></div></div></div>
+      <aside ref={printPanel} style={panelStyle('print')} id="print-tools" className={`print-panel ${printOpen ? '' : 'is-collapsed'}`}><FloatingPanelHeader title="Paper & export" collapsed={!printOpen} onToggle={() => setPrintOpen(value => !value)} dragBindings={dragBindings('print')} ariaLabel="print panel"/>
+        <div className="print-settings"><div className="paper-row"><label>Paper size<select aria-label="Paper size" value={pagePreset} onChange={event => changePagePreset(event.target.value)}><option value="a4">A4 · 210 × 297 mm</option><option value="a5">A5 · 148 × 210 mm</option><option value="letter">Letter · 216 × 279 mm</option><option value="custom">Custom size</option></select></label><button className="icon-button paper-rotate" title="Rotate page" aria-label="Rotate page" onClick={() => { setPage({ width: page.height, height: page.width }); setPagePreset('custom'); }}><RotateCw size={17}/></button></div>{pagePreset === 'custom' && <div className="two-fields"><NumberField label="Page width" min={30} value={page.width} onChange={value => { if (Number(value) >= 30 && Number(value) <= 2000) setPage(previous => ({ ...previous, width: Number(value) })); }}/><NumberField label="Page height" min={30} value={page.height} onChange={value => { if (Number(value) >= 30 && Number(value) <= 2000) setPage(previous => ({ ...previous, height: Number(value) })); }}/></div>}<NumberField label="Page margin" value={packing.margin} min={0} max={100} onChange={value => setPacking(previous => ({ ...previous, margin: Math.max(0, Math.min(100, Number(value) || 0)) }))}/><p className="fixed-layout-note">Decals keep their source positions. Adding or removing one never rearranges the others.</p></div>
+        <div className="print-bottom"><div className="packing-stats"><div><strong>{layout.placements.length}</strong><span>total prints</span></div><div><strong>{layout.pageCount || '—'}</strong><span>{layout.pageCount === 1 ? 'sheet' : 'sheets'}</span></div><div><strong>{format(layout.utilization * 100, 1)}<small>%</small></strong><span>paper used</span></div></div>
+          <div className="paper-mode"><span>Decal film</span><div className="segmented"><button className={paper === 'clear' ? 'active' : ''} onClick={() => setPaper('clear')}>Clear</button><button className={paper === 'white' ? 'active' : ''} onClick={() => setPaper('white')}>White</button></div></div><div className="paper-note"><span className="info-circle">i</span><p>{paper === 'clear' ? 'A standard home printer leaves white areas transparent on clear film.' : 'White film supplies the white. Trim closely around each finished decal.'}</p></div>
+          <div className="preview-toggles"><label><input type="checkbox" checked={showGuides} onChange={event => setShowGuides(event.target.checked)}/>Preview guides</label><label><input type="checkbox" checked={testSquare} onChange={event => setTestSquare(event.target.checked)}/>10 mm test square</label></div>
+          {exportWarning && <div className="inline-warning">{exportWarning}</div>}
+          <Button icon={Download} className="primary full export-button" disabled={!canExport} onClick={exportPdf}>Export print PDF <span>{layout.pageCount > 1 ? `${layout.pageCount} sheets` : '100% size'}</span></Button>
+          <button className="svg-export text-button" disabled={!canExport || !placements.length} onClick={() => { download(currentSvg, `decal-sheet-${pageIndex + 1}.svg`, 'image/svg+xml'); notify('SVG exported with its physical dimensions in millimetres.'); }}><ArrowDownToLine size={13}/>Save current sheet as SVG</button>
+        </div>
+      </aside>
+      </>}
+    </main>
+    <input ref={fileInput} className="hidden" type="file" accept="image/png,image/jpeg,image/webp,image/bmp" onChange={event => { importFile(event.target.files[0]); event.target.value = ''; }}/>
+    <input ref={projectInput} className="hidden" type="file" accept=".json,.decal.json" onChange={event => { openProject(event.target.files[0]); event.target.value = ''; }}/>
+    {pendingCrop && <CropDialog key={pendingCrop.id} image={pendingCrop.image} name={pendingCrop.name} isUploaded={pendingCrop.uploaded} onApply={applyPictureCrop} onKeepOriginal={keepFullPicture} onCancel={() => setPendingCrop(null)} busy={!!busy}/>}
+    {notice && <div className={`toast ${notice.type}`} role="status">{notice.type === 'error' ? <HelpCircle size={18}/> : <Check size={18}/>}<span>{notice.text}</span><button aria-label="Dismiss message" onClick={() => setNotice(null)}><X size={15}/></button></div>}
+    {settingsOpen && <VisionSettings settings={vision} onSave={(data, action) => { setVision(data); notify(action === 'remove' ? 'API key removed.' : 'Settings saved.'); }} onClose={() => setSettingsOpen(false)}/>}
+    {busy && <div className="busy-indicator" role="status"><LoaderCircle size={17} className="spin"/>{busy}</div>}
+    {help && <div className="modal-backdrop" onClick={() => setHelp(false)}>
+      <div className="help-modal" role="dialog" aria-modal="true" aria-label="Getting started" onClick={event => event.stopPropagation()}>
+        <button className="icon-button close-modal" aria-label="Close help" onClick={() => setHelp(false)}><X size={20}/></button>
+        <h2>From picture to print</h2>
+        <ol>
+          <li><strong>{STEPS[0]}</strong><p>Upload an image and crop it if needed. Draw around a known feature or use the whole image. Enter its real width or height in millimetres and continue.</p></li>
+          <li><strong>{STEPS[1]}</strong><p>Draw a decal or use Auto-detect. Select a region and choose Analyse decal. Check the lettering and design, then choose Confirm &amp; rebuild. Apply the result and include it for printing. Rebuilding requires an API key in Settings.</p></li>
+          <li><strong>{STEPS[2]}</strong><p>Choose paper and film. Check the decals to include, adjust their size, position and copies, then export. Print the PDF at Actual size / 100% and verify the 10 mm test square.</p></li>
+        </ol>
+        <div className="help-note">Drag a panel by its title to move it. Use its arrow to collapse it. Zoom with the wheel and pan with the middle mouse button.</div>
+        <Button className="primary full" onClick={() => setHelp(false)}>Back to the workbench</Button>
+      </div>
+    </div>}
+  </div>;
+}

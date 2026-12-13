@@ -1,0 +1,39 @@
+{
+  "name": "decal-studio",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Decal extraction, AI vector reconstruction and calibrated printing.",
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "scripts": {
+    "dev": "concurrently -k -n API,UI \"node --watch server/index.js\" \"vite --host 127.0.0.1 --port 5173 --strictPort\"",
+    "debug": "concurrently -k -n API,UI \"node --inspect=127.0.0.1:9229 --watch server/index.js\" \"vite --host 127.0.0.1 --port 5173 --strictPort\"",
+    "build": "vite build",
+    "start": "node server/index.js",
+    "test": "node --test tests/*.test.js"
+  },
+  "dependencies": {
+    "express": "^5.1.0",
+    "fontkit": "^3.0.0",
+    "imagetracerjs": "^1.2.6",
+    "jimp": "^0.14.0",
+    "lucide-react": "^0.468.0",
+    "pdfkit": "^0.17.2",
+    "pngjs": "^7.0.0",
+    "potrace": "^2.1.8",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0",
+    "sharp": "^0.35.6",
+    "svg-to-pdfkit": "^0.1.8"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-react": "^5.1.1",
+    "concurrently": "^9.2.1",
+    "vite": "^7.2.2"
+  },
+  "overrides": {
+    "phin": "3.7.1"
+  }
+}
