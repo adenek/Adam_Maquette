@@ -29,6 +29,7 @@ if errorlevel 1 (
 echo Building Decal Studio...
 call npm.cmd run build
 if errorlevel 1 goto failed
+if /i "%~1"=="--install" node server\install.js cleanup
 
 echo.
 echo Opening http://127.0.0.1:4317 when the app is ready.

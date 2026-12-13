@@ -6,7 +6,9 @@ Designed for desktop use with a current version of Chrome or Microsoft Edge on W
 
 ## Start on Windows
 
-Install [Node.js 22.12 or newer](https://nodejs.org/) with npm and [Git for Windows](https://git-scm.com/download/win). Download and run [Install-Decal-Studio.bat](https://github.com/adenek/Adam_Maquette/releases/download/v1.0.0/Install-Decal-Studio.bat) once. It creates `%USERPROFILE%\Decal Studio` and starts the app. No GitHub account or sign-in is required.
+Install [Node.js 22.12 or newer](https://nodejs.org/) with npm and [Git for Windows](https://git-scm.com/download/win). Create an empty folder where you want Decal Studio, save [Install-Decal-Studio.bat](https://github.com/adenek/Adam_Maquette/releases/download/v1.0.0/Install-Decal-Studio.bat) there and double-click it. The app installs directly alongside the batch file and starts automatically. No GitHub account or sign-in is required.
+
+To move the app, close it and run the installer in a new folder. After a successful build, it sends clean previous installations to the Recycle Bin. It checks the original `%USERPROFILE%\Decal Studio` location and folders recorded by this installer. It keeps folders with local edits, saved projects or other extra files and prints their paths. Your settings stay in `%LOCALAPPDATA%\Decal Studio`.
 
 On later visits, double-click **launch.bat** in that folder. It installs missing dependencies, builds the app, starts the local server, and opens your browser at **http://127.0.0.1:4317**. The first dependency installation needs internet access. Keep its console open while using the app and press **Ctrl+C** to stop it.
 

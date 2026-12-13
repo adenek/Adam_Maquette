@@ -1,0 +1,21 @@
+name: Publish Windows installer
+
+on:
+  push:
+    branches: [main]
+    paths: [Install-Decal-Studio.bat]
+
+permissions:
+  contents: write
+
+jobs:
+  upload:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Refresh the installer at the existing download URL
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload v1.0.0 Install-Decal-Studio.bat --clobber
