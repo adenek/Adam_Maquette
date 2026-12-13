@@ -1,6 +1,26 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { clampPanelPosition, initialPanelPosition, parsePanelPositions } from '../src/lib/panelGeometry.js';
+import { clampPanelPosition, initialPanelPosition, parsePanelPositions, dockWidths, DIVIDER_WIDTH } from '../src/lib/panelGeometry.js';
+
+test('the left dock is shared while detail and print keep independent widths', () => {
+  const preferred = { preparation: 420, detail: 600, print: 360 };
+  const single = dockWidths(1440, null, preferred);
+  assert.equal(single.left.width, 420);
+  assert.equal(single.right.width, 0);
+  assert.equal(dockWidths(1440, 'detail', preferred).right.width, 600);
+  assert.equal(dockWidths(1440, 'print', preferred).right.width, 360);
+  assert.equal(dockWidths(1440, 'detail', {}).right.width, 432);
+});
+
+test('dock limits preserve canvas space when opening a panel or shrinking the window', () => {
+  const preferred = { preparation: 500, detail: 600 };
+  const { left, right } = dockWidths(1000, 'detail', preferred);
+  assert.equal(right.width, right.min);
+  assert.equal(left.max + right.width + 2 * DIVIDER_WIDTH + 320, 1000);
+  assert.equal(left.width + right.max + 2 * DIVIDER_WIDTH + 320, 1000);
+  assert.equal(dockWidths(1000, null, preferred).left.width, 500);
+  assert.equal(dockWidths(1600, 'detail', preferred).right.width, 600);
+});
 
 test('new panels start at the canvas edges or bottom center without consuming canvas space', () => {
   const workspace = { width: 1200, height: 800 };

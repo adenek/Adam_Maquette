@@ -1,5 +1,24 @@
-/** Keep a floating panel accessible as the workspace or panel size changes. */
 const clamp = (value, minimum, maximum) => Math.max(minimum, Math.min(maximum, value));
+
+export const DIVIDER_WIDTH = 8;
+
+// Keep the canvas controls visible when opening a second panel or shrinking the window.
+export function dockWidths(width, rightPanel, preferred) {
+  const available = width - 320 - DIVIDER_WIDTH * (rightPanel ? 2 : 1);
+  const standard = clamp(Math.round(width * 0.23), 294, 334);
+  const detail = rightPanel === 'detail';
+  const rightDefault = detail ? clamp(Math.round(width * 0.3), 324, 480) : standard;
+  const leftMin = 270;
+  const rightMin = rightPanel ? (detail ? 300 : 270) : 0;
+  const limit = Math.floor(width / 2);
+  const left = clamp(preferred.preparation ?? standard, leftMin, Math.min(limit, available - rightMin));
+  const rightMax = Math.min(limit, available - left);
+  const right = rightPanel ? clamp(preferred[rightPanel] ?? rightDefault, rightMin, rightMax) : 0;
+  return {
+    left: { width: left, min: leftMin, max: Math.min(limit, available - right) },
+    right: { width: right, min: rightMin, max: rightMax },
+  };
+}
 
 function finite(value, label) {
   if (!Number.isFinite(value)) throw new RangeError(`${label} must be finite.`);

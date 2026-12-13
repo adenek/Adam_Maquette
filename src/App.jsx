@@ -10,6 +10,7 @@ import CropDialog from './components/CropDialog.jsx';
 import { wheelZoom, zoomAnchor, anchorScrollAdjustment } from './lib/viewport.js';
 import DecalComparison from './components/DecalComparison.jsx';
 import BatchRebuild from './components/BatchRebuild.jsx';
+import Workspace from './components/Workspace.jsx';
 
 const STEPS = ['Crop & real size', 'Decal creation', 'Print preparation'];
 const DEFAULT_PACK = { margin: 5, gap: 2, allowRotation: true };
@@ -158,6 +159,7 @@ export default function App() {
     ...item, width: item.box.width * (mmPerPixel || 1) * (item.scale || 1), height: item.box.height * (mmPerPixel || 1) * (item.scale || 1)
   })), [items, mmPerPixel]);
   const selected = physicalItems.find(item => item.id === selectedId);
+  const reviewing = creating && selected && detailOpen;
   useEffect(() => {
     setRebuildPreview(null);
   }, [selectedId, source?.url]);
@@ -491,7 +493,7 @@ export default function App() {
       </nav>
     </header>
 
-    <main className={`workspace ${printing ? 'printing' : creating && detailOpen && selected ? 'reviewing' : ''}`}>
+    <Workspace rightPanel={printing ? 'print' : reviewing ? 'detail' : null}>
       <aside id="preparation-tools" className="settings-panel">
         <h2 className="dock-title">{measuring ? <><FileImage/>Image setup</> : creating ? <><Crop/>Create decals</> : <><Layers/>Decals on sheet</>}</h2>
         <div className="settings-scroll" key={step}>
@@ -598,7 +600,7 @@ export default function App() {
       </section>
 
       {/* Keep the current review and any pending vector preview across steps. */}
-      <aside className={`detail-preview ${creating && selected && detailOpen ? '' : 'hidden'}`}>
+      <aside className={`detail-preview ${reviewing ? '' : 'hidden'}`}>
           <h2 className="dock-title">Detail &amp; rebuild<span>{selected?.name}</span>
             <button className="icon-button" aria-label="Close detail panel" onClick={() => setDetailOpen(false)}><X size={17}/></button>
           </h2>
@@ -643,7 +645,7 @@ export default function App() {
         </div>
       </aside>
       </>}
-    </main>
+    </Workspace>
     <input ref={fileInput} className="hidden" type="file" accept="image/png,image/jpeg,image/webp,image/bmp" onChange={event => { importFile(event.target.files[0]); event.target.value = ''; }}/>
     <input ref={projectInput} className="hidden" type="file" accept=".json,.decal.json" onChange={event => { openProject(event.target.files[0]); event.target.value = ''; }}/>
     {pendingCrop && <CropDialog key={pendingCrop.id} image={pendingCrop.image} name={pendingCrop.name} isUploaded={pendingCrop.uploaded} onApply={applyPictureCrop} onKeepOriginal={keepFullPicture} onCancel={() => setPendingCrop(null)} busy={!!busy}/>}

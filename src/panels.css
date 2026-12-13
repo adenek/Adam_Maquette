@@ -1,5 +1,4 @@
 .app-shell.studio {
-  --panel-width: clamp(294px, 23vw, 334px);
   --secondary: #566d60;
   max-width: none;
   height: 100dvh;
@@ -56,7 +55,7 @@
 }
 .studio .workspace {
   display: grid;
-  grid-template-columns: var(--panel-width) minmax(0, 1fr);
+  grid-template-columns: var(--left-width) var(--divider-width) minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr);
   gap: 0;
   width: 100%;
@@ -69,8 +68,29 @@
   background-image: radial-gradient(#c8d1c0 .7px, transparent .7px);
   background-size: 14px 14px;
 }
-.studio .workspace.printing { grid-template-columns: var(--panel-width) minmax(0, 1fr) var(--panel-width); }
-.studio .workspace.reviewing { grid-template-columns: var(--panel-width) minmax(0, 1fr) clamp(324px, 30vw, 480px); }
+.studio .workspace.printing, .studio .workspace.reviewing {
+  grid-template-columns: var(--left-width) var(--divider-width) minmax(0, 1fr) var(--divider-width) var(--right-width);
+}
+.panel-divider {
+  grid-row: 1;
+  display: grid;
+  place-items: center;
+  background: #f5f7f2;
+  cursor: col-resize;
+  touch-action: none;
+  user-select: none;
+}
+.panel-divider.left { grid-column: 2; }
+.panel-divider.right { grid-column: 4; }
+.panel-divider::before {
+  content: "";
+  width: 3px;
+  height: 36px;
+  border-radius: 2px;
+  background: #abbca9;
+}
+.panel-divider:is(:hover, :focus-visible, :active) { background: #dce9d7; }
+.panel-divider:is(:hover, :focus-visible, :active)::before { background: var(--green); }
 .studio .editor-panel, .studio .print-preview-area {
   display: flex;
   flex-direction: column;
