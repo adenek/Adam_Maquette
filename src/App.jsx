@@ -82,7 +82,6 @@ export default function App() {
     });
     return () => controller.abort();
   }, []);
-  const [rebuildPreview, setRebuildPreview] = useState(null);
   const [rebuildRevision, setRebuildRevision] = useState(0);
   const [batch, setBatch] = useState(null);
   const rebuildEditor = useRef(null);
@@ -153,7 +152,6 @@ export default function App() {
       setItems(regions);
       setUndoStack([]); setRedoStack([]);
       setSelectedId(project?.items?.[0]?.id || null);
-      setRebuildPreview(null);
       setStep(project?.calibration ? 2 : 1);
       setTool(!project?.calibration ? 'reference' : regions.length ? 'select' : 'extract');
       setPrintSelection([]);
@@ -185,11 +183,6 @@ export default function App() {
   })), [items, mmPerPixel]);
   const selected = physicalItems.find(item => item.id === selectedId);
   const reviewing = creating && selected && detailOpen;
-  useEffect(() => {
-    setRebuildPreview(null);
-  }, [selectedId, source?.url]);
-  const comparisonItem = selected && rebuildPreview?.id === selectedId ? { ...selected, svg: rebuildPreview.svg } : selected;
-  const pendingRebuild = !!rebuildPreview && rebuildPreview.id === selectedId && selected?.included !== false;
   const printItems = useMemo(() => items.filter(item => item.svg), [items]);
   const printableItems = useMemo(() => physicalItems.filter(item => item.included !== false && item.svg), [physicalItems]);
   const waitingCount = items.filter(item => item.included !== false && !item.svg).length;
@@ -208,7 +201,7 @@ export default function App() {
   const printSelected = physicalItems.find(item => item.id === activeCopy?.slice(0, activeCopy.lastIndexOf('-')));
   const printPosition = layout.placements.find(p => p.instanceId === activeCopy)
     ?? layout.unplaced.find(p => p.instanceId === activeCopy);
-  const canExport = !pendingRebuild && !waitingCount && layout.placements.length > 0
+  const canExport = !waitingCount && layout.placements.length > 0
     && !busy && !layout.unplaced.length && !layout.error;
   const measured = reference && Number(knownSize) > 0 && Number.isFinite(Number(knownSize));
   const sizeChanged = reference && (reference !== calibration?.box || Number(knownSize) !== calibration?.knownMm || axis !== calibration?.axis);
@@ -314,7 +307,7 @@ export default function App() {
       const imageUrl = cropImage(image, box).dataUrl;
       rememberEdit();
       updateItem(selectedId, { box, image: imageUrl, svg: null, reconstruction: undefined, analysis: undefined });
-      setRebuildPreview(null); setRebuildRevision(value => value + 1);
+      setRebuildRevision(value => value + 1);
       if (selected.svg || selected.analysis) notify('Zone resized. Reanalyse the new crop or undo to restore the previous artwork.');
       return;
     }
@@ -378,7 +371,7 @@ export default function App() {
   }
   function restoreItems(snapshot) {
     setNotice(null);
-    setRebuildPreview(null); setRebuildRevision(value => value + 1);
+    setRebuildRevision(value => value + 1);
     setItems(snapshot);
     const restored = snapshot.find(item => item.id === selectedId) || snapshot[0];
     setSelectedId(restored?.id || null);
@@ -397,17 +390,16 @@ export default function App() {
   }
   function updateItem(id, change) { setItems(previous => previous.map(item => item.id === id ? { ...item, ...change } : item)); }
   function applyReconstruction({ kind, settings, svg }) {
-    if (!selected || busy || !svg) return;
+    if (!svg || !selected || !itemsRef.current.some(item => item.id === selected.id && item.image === selected.image)) return;
     rememberEdit();
     updateItem(selected.id, { svg, reconstruction: { kind, settings }, analysis: undefined });
-    setRebuildPreview(null);
-    notify('Rebuild applied. Size, position and print inclusion are preserved.');
+    notify('Rebuild applied. Use Undo to restore the previous artwork.');
   }
   function openBatch(selectedOnly = false) {
     if (!vision?.configured) { setSettingsOpen(true); return; }
-    if (rebuildEditor.current?.working || rebuildPreview) {
+    if (rebuildEditor.current?.working) {
       setDetailOpen(true);
-      notify(rebuildPreview ? 'Apply or discard the current preview first.' : 'Finish or cancel the current request first.', 'info');
+      notify('Finish or cancel the current request first.', 'info');
       return;
     }
     setBatch({ items: selectedOnly ? items.filter(item => selectedIds.has(item.id)) : items, selectedOnly, selectedId, review: rebuildEditor.current?.review });
@@ -579,7 +571,6 @@ export default function App() {
   const fullImage = source && { x: 0, y: 0, width: source.width, height: source.height };
   const draftScale = measured ? Number(knownSize) / reference[axis] : null;
   const exportWarning = !mmPerPixel ? 'Set the real size in step 1 before printing.'
-    : pendingRebuild ? 'Apply or discard the preview in step 2.'
     : waitingCount ? `${waitingCount} awaiting rebuild. Rebuild in step 2 or uncheck them here.`
     : !printableItems.length ? 'Include a rebuilt decal to export a sheet.'
     : layout.error || (layout.unplaced.length ? 'Some decals are outside the print area. Pack them or adjust their size or position.' : '');
@@ -590,7 +581,7 @@ export default function App() {
       <nav className="step-nav" aria-label="Workflow">
         {STEPS.map((title, index) => {
           const number = index + 1;
-          const done = number === 1 ? !!mmPerPixel : number === 2 && !!printableItems.length && !waitingCount && !pendingRebuild;
+          const done = number === 1 ? !!mmPerPixel : number === 2 && !!printableItems.length && !waitingCount;
           return <button key={title} aria-current={step === number ? 'step' : undefined}
             className={done ? 'complete' : ''} disabled={!!busy} onClick={() => goToStep(number)}>
             <span>{done && step !== number ? <Check size={15}/> : number}</span>{title}
@@ -758,17 +749,16 @@ export default function App() {
         </div>
       </section>
 
-      {/* Keep the current review and any pending vector preview across steps. */}
+      {/* Keep the current review across steps. */}
       <aside className={`detail-preview ${reviewing ? '' : 'hidden'}`}>
           <h2 className="dock-title">Detail &amp; rebuild<span>{selected?.name}</span>
             <button className="icon-button" aria-label="Close detail panel" onClick={() => setDetailOpen(false)}><X size={17}/></button>
           </h2>
-          <DecalComparison item={comparisonItem}/>
+          <DecalComparison item={selected}/>
           <div className="detail-selection-actions">{selected ? <><Button icon={selected.included === false ? Plus : X} className={selected.included === false ? 'primary' : 'outline'} disabled={!!busy} onClick={() => setPrintInclusion(selected.id, selected.included === false)}>{selected.included === false ? 'Add to print' : 'Remove from print'}</Button><span>{selected.included === false ? 'Detected only · not printed' : !selected.svg ? 'Selected for print · rebuild required' : `${selected.quantity} ${selected.quantity === 1 ? 'copy' : 'copies'} included in the sheet`}</span></> : <span>Click a detected decal on the picture to preview it.</span>}</div>
           <VisionRebuild ref={rebuildEditor} key={`${sourceVersion.current}-${selectedId}-${rebuildRevision}`}
             item={selected} original={selected?.image} settings={vision} disabled={!!busy}
             onSettings={() => setSettingsOpen(true)}
-            onPreview={svg => setRebuildPreview(svg ? { id: selectedId, svg } : null)}
             onApply={applyReconstruction}/>
       </aside>
 
@@ -813,7 +803,7 @@ export default function App() {
         <h2>From picture to print</h2>
         <ol>
           <li><strong>{STEPS[0]}</strong><p>Upload an image and crop it if needed. Draw around a known feature or use the whole image. Enter its real width or height in millimetres and continue.</p></li>
-          <li><strong>{STEPS[1]}</strong><p>Draw a decal or use Auto-detect. Select a region and choose Analyse decal. Check the lettering and design, then choose Confirm &amp; rebuild. Apply the result and include it for printing. Use Rebuild all decals to process multiple crops automatically. Rebuilding requires an API key in Settings.</p></li>
+          <li><strong>{STEPS[1]}</strong><p>Draw a decal or use Auto-detect. Select a region and choose Analyse decal. Check the lettering and design, then choose Confirm &amp; rebuild. The result applies automatically. Use Undo to revert it. Use Rebuild all decals to process multiple crops automatically. Rebuilding requires an API key in Settings.</p></li>
           <li><strong>{STEPS[2]}</strong><p>Choose paper and film. Check the decals to include, adjust their size, position and copies, then export. Print the PDF at Actual size / 100% and verify the 10 mm test square.</p></li>
         </ol>
         <div className="help-note">Zoom with the wheel and pan with the middle mouse button. Close the detail panel for a wider view and select a decal to reopen it.</div>

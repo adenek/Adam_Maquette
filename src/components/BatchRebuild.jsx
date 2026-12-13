@@ -22,8 +22,7 @@ export default function BatchRebuild({ items, selectedOnly, selectedId, review, 
   async function start() {
     if (!plan.length || controller.current) return;
     controller.current = new AbortController();
-    const request = (stage, body, signal) => visionApi(stage, { ...body, model: settings.model }, signal);
-    const outcome = await rebuildDecals(plan, request, controller.current.signal, setProgress, analyseOnly);
+    const outcome = await rebuildDecals(plan, visionApi, controller.current.signal, setProgress, analyseOnly);
     if (outcome.results.size) onApply(outcome.results);
     setSummary({ ...outcome, total: plan.length });
   }

@@ -5,14 +5,12 @@ import { dirname, join } from 'node:path';
 import { homedir } from 'node:os';
 import { InputError } from './processing.js';
 import { defaultEffort, validEffort } from '../src/lib/reasoning.js';
-import { defaultModel, validModel } from '../src/lib/visionModels.js';
+import { model, modelLabel } from '../src/lib/visionModels.js';
 
 const settingsFile = join(process.env.LOCALAPPDATA || homedir(), 'Decal Studio', 'vision.json');
 
-function chooseModel(value, fallback) {
-  if (value === undefined) return fallback;
-  if (!validModel(value)) throw new InputError('Choose a supported model.');
-  return value;
+function checkModel(value) {
+  if (value !== undefined && value !== model) throw new InputError('Only ' + modelLabel + ' is supported. Reload Decal Studio.');
 }
 
 // .NET ProtectedData uses Windows DPAPI for the signed-in
@@ -42,15 +40,14 @@ export function createSettings(file = settingsFile, crypt = protect) {
       const record = JSON.parse(await readFile(file, 'utf8'));
       return {
         encrypted: record.encrypted || '',
-        model: validModel(record.model) ? record.model : defaultModel,
         effort: validEffort(record.effort) ? record.effort : defaultEffort,
       };
     } catch (error) {
-      if (error.code === 'ENOENT') return { encrypted: '', model: defaultModel, effort: defaultEffort };
+      if (error.code === 'ENOENT') return { encrypted: '', effort: defaultEffort };
       throw new InputError('Cannot read the local AI settings file.', 503);
     }
   }
-  const summary = record => ({ model: record.model, effort: record.effort, configured: !!record.encrypted });
+  const summary = record => ({ model, effort: record.effort, configured: !!record.encrypted });
   const key = value => {
     if (typeof value !== 'string' || !/^[!-~]{12,512}$/.test(value.trim())) throw new InputError('Enter a valid API key without spaces.');
     return value.trim();
@@ -62,23 +59,23 @@ export function createSettings(file = settingsFile, crypt = protect) {
         throw new InputError('Choose Low, Medium or High reasoning.');
       }
       const current = await load();
-      const model = chooseModel(input?.model, current.model);
+      checkModel(input?.model);
       const effort = input?.effort ?? current.effort;
       let encrypted = current.encrypted;
       if (input?.removeKey === true) encrypted = '';
       else if (input?.apiKey !== undefined) encrypted = await crypt(key(input.apiKey));
-      else if (input?.effort === undefined && input?.model === undefined) throw new InputError('Choose a model, reasoning level or API key.');
+      else if (input?.effort === undefined && input?.model === undefined) throw new InputError('Choose a reasoning level or enter an API key.');
       const temp = file + '.' + randomUUID();
       try {
         await mkdir(dirname(file), { recursive: true });
         await writeFile(temp, JSON.stringify({ model, effort, encrypted }), { flag:'wx', mode:0o600 });
         await rename(temp, file);
       } catch { throw new InputError('Could not save AI settings under your Windows account.', 503); }
-      return summary({ model, effort, encrypted });
+      return summary({ effort, encrypted });
     },
     async credentials(input = {}) {
       const record = await load();
-      const model = chooseModel(input.model, record.model);
+      checkModel(input.model);
       if (input.apiKey) return { model, effort: record.effort, apiKey: key(input.apiKey) };
       if (!record.encrypted) throw new InputError('Add your OpenAI API key in Settings first.');
       return { model, effort: record.effort, apiKey: key(await crypt(record.encrypted, true)) };

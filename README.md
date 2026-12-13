@@ -18,15 +18,13 @@ Use **Settings → Update from GitHub** in the app opened by **launch.bat**. If 
 
 The installer creates a Git checkout of the public `main` branch. You can also use `git clone https://github.com/adenek/Adam_Maquette.git`. A GitHub source ZIP lacks the Git history needed for updates. The updater downloads anonymously, only fast-forwards a clean checkout and never pushes changes.
 
-Keep your saved `.decal.json` files in Documents or another personal folder. Open them with **Open project**. The app keeps the encrypted key, model and reasoning preferences under `%LOCALAPPDATA%\Decal Studio`. Panel positions stay in the same browser profile at the same local address. Updating leaves those locations alone.
+Keep your saved `.decal.json` files in Documents or another personal folder. Open them with **Open project**. The app keeps the encrypted key and reasoning preference under `%LOCALAPPDATA%\Decal Studio`. Panel positions stay in the same browser profile at the same local address. Updating leaves those locations alone.
 
 ## Connect to OpenAI
 
 Open **Settings**, enter your OpenAI API key and choose **Save settings**. You can reopen Settings and use **Test connection** to check model access without sending a picture. Windows encrypts the saved key for your account. Projects never include the key. To replace or remove it, use Settings.
 
-Under **Model**, choose GPT-6 Luna, GPT-6.1 Terra, GPT-6.2 Sol or GPT-6.3 Astra. New installations start with Terra. Existing installations keep their saved model. **Test connection** checks the selected model before you save. Under **Reasoning**, choose **Low**, **Medium** (default) or **High**. Click **Save settings** to apply both choices to analysis and rebuilding, including batches. Leave the key field blank to keep your saved key.
-
-To try a different model on one marking, use **Model for this decal** in **Detail & rebuild**. If a preview is already open, choose **Retry with** to rebuild from the reviewed details. This sends another billable request. The current preview stays available if the retry fails. Selecting another decal resets the override. Batches always use the model shown in the batch dialog.
+Decal Studio uses GPT-6.1 Terra for all analysis and rebuilding, including batches. Older model preferences are ignored. Under **Reasoning**, choose **Low**, **Medium** (default) or **High**. Click **Save settings** to apply your choice. Leave the key field blank to keep your saved key.
 
 Each **Analyse decal** request sends the selected crop from the original picture to OpenAI. **Confirm & rebuild** sends that crop again with your reviewed design and lettering. API charges may apply to each request. The app requests `store: false` for both stages.
 
@@ -79,7 +77,7 @@ Use unlocked PDFs with the artwork in the page content. Annotations and form wid
 1. Leave a small margin around the entire marking and choose **Analyse decal**. The app uses the original crop.
 2. Check **Design details** and **Confirm lettering**. Analysis includes small labels beside the artwork. Correct uncertain characters and remove any unwanted labels. Select **No lettering** to omit all text. If no text was detected, type directly in the empty lettering field to add it. Both types of artwork wait for your confirmation.
 3. Choose **Confirm & rebuild**. The model draws graphics, dashes and letter shapes as vector paths. It uses the original lettering as a visual reference without requiring an installed font or local OCR.
-4. Compare the preview against the original. Check small details, especially ambiguous characters, white borders and transparent holes. Edit the review to try again, or choose **Apply rebuild** to use the result. The decal retains its position, size, copies and print inclusion. Save the project to keep applied artwork and the reviewed text.
+4. The rebuilt artwork applies automatically. Compare it with the original and check small characters, white borders and transparent holes. Use **Undo** to restore the previous artwork, or edit the details and rebuild again. The decal retains its position, size, copies and print inclusion. Save the project to keep the artwork and reviewed text.
 
 The cyan backing, film colour and preview checkerboard are omitted from rebuilt artwork in SVG and PDF. Even on **White** film the page itself stays unpainted. White artwork remains white ink in the file. The optional calibration square still prints when enabled.
 

@@ -1,7 +1,7 @@
 import sharp from 'sharp';
 import { InputError, decodeImage, validateSvg } from './processing.js';
 import { createSettings } from './vision-settings.js';
-import { modelLabels } from '../src/lib/visionModels.js';
+import { model, modelLabel } from '../src/lib/visionModels.js';
 
 const string = { type: 'string' };
 const number = { type: 'number' };
@@ -91,8 +91,7 @@ async function crop(image) {
   } catch { throw new InputError('The selected crop could not be decoded.'); }
 }
 
-async function request(fetchImpl,{apiKey,model},body,signal) {
-  const label = modelLabels[model];
+async function request(fetchImpl,{apiKey},body,signal) {
   const timeout=AbortSignal.timeout(body ? 180000 : 15000);
   const combined=signal ? AbortSignal.any([signal,timeout]) : timeout;
   try {
@@ -104,8 +103,8 @@ async function request(fetchImpl,{apiKey,model},body,signal) {
     if(!response.ok) {
       const messages={
         401:'OpenAI rejected the key. Replace it in Settings.',
-        403:`This key lacks permission for ${label}.`,
-        404:`${label} is unavailable for this project.`,
+        403:`This key lacks permission for ${modelLabel}.`,
+        404:`${modelLabel} is unavailable for this project.`,
         429:'OpenAI limit reached. Check quota and rate limits before retrying.',
         400:'OpenAI rejected the request. Check model access and the selected crop.',
       };
@@ -115,7 +114,7 @@ async function request(fetchImpl,{apiKey,model},body,signal) {
     if (!body) return {available:result.id===model};
     if(result.status==='incomplete') throw new InputError('Incomplete design. Try a smaller selection or a simpler description.',422);
     const content=result.output?.flatMap(o=>o.content || []).find(c=>c.type==='output_text');
-    if(!content?.text) throw new InputError(`No usable response from ${label}. Check the selection.`,422);
+    if(!content?.text) throw new InputError(`No usable response from ${modelLabel}. Check the selection.`,422);
     return JSON.parse(content.text);
   } catch(error) {
     if(error instanceof InputError) throw error;
@@ -130,7 +129,7 @@ export function createVision({settings=createSettings(),fetchImpl=fetch}={}) {
     async test(body,signal) {
       const credentials=await settings.credentials(body);
       const result=await request(fetchImpl,credentials,null,signal);
-      requireValid(result.available,`The selected key cannot access ${modelLabels[credentials.model]}.`);
+      requireValid(result.available,`The selected key cannot access ${modelLabel}.`);
       return result;
     },
     async run(stage,payload,signal) {
